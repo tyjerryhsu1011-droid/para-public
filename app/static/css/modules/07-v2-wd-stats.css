@@ -1,0 +1,1017 @@
+/* Para v2 模組：WD-Eva02 全庫特徵統計與純程式碼規則工作台（零 !important） */
+
+.sheet.wd-sheet {
+  position: relative;
+  width: min(1080px, 96vw);
+  max-width: 1080px;
+  height: min(90dvh, 820px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.wd-head-title {
+  min-width: 0;
+}
+
+.sheet.wd-sheet .sheet-title {
+  white-space: nowrap;
+}
+
+/* ── 頂部全庫萃取與純碼總控條 ── */
+.wd-ctrl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.025);
+  flex-shrink: 0;
+}
+
+.wd-ctrl-status {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wd-ctrl-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.wd-ctrl-text {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.wd-ctrl-summary {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.wd-stat-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.wd-stat-pill.is-ok {
+  background: var(--ok-bg);
+  color: var(--ok-accent);
+  border: 1px solid var(--ok-border);
+}
+
+.wd-stat-pill.is-err {
+  background: rgba(255, 69, 58, 0.16);
+  color: #ff9a94;
+}
+
+.ai-progress-fill.is-wd {
+  background: linear-gradient(90deg, #56d492, #8ab4f8);
+}
+
+.wd-ctrl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.wd-ctrl-actions .btn-sm,
+.wd-rule-actions .btn-sm {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ── 主體雙欄（桌機左標右統 / 手機頂橫列＋主捲動區） ── */
+.wd-layout {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.wd-tag-nav {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-right: 1px solid var(--border);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.wd-tag-item {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wd-tag-item:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.wd-tag-item.active {
+  background: rgba(123, 224, 152, 0.12);
+  border-color: var(--ok-border);
+  font-weight: 700;
+}
+
+.wd-tag-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wd-tag-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wd-tag-cnt {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.wd-tag-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.wd-tag-pill.is-rule {
+  background: var(--ok-bg);
+  color: var(--ok-accent);
+  border: 1px solid var(--ok-border);
+}
+
+.wd-tag-pill.is-dirty {
+  background: rgba(251, 188, 5, 0.18);
+  color: #ffe082;
+}
+
+.wd-main {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 14px 16px 20px;
+}
+
+.wd-panel {
+  min-width: 0;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── 純碼規則設定卡 ── */
+.wd-rule-card {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.wd-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wd-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.wd-tag-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.wd-card-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wd-rule-chips-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.wd-rule-empty {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.wd-rule-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.wd-rule-lbl {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.wd-rule-lbl.is-must { background: var(--ok-bg); color: var(--ok-accent); }
+.wd-rule-lbl.is-any { background: var(--ai-bg); color: var(--ai-text); }
+.wd-rule-lbl.is-not { background: rgba(255, 69, 58, 0.16); color: #ff9a94; }
+
+.wd-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wd-rule-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.wd-rule-chip.is-must {
+  background: rgba(123, 224, 152, 0.16);
+  border: 1px solid var(--ok-border);
+  color: #b7f5ca;
+}
+
+.wd-rule-chip.is-any {
+  background: rgba(138, 180, 248, 0.16);
+  border: 1px solid var(--ai-border);
+  color: var(--ai-text);
+}
+
+.wd-rule-chip.is-not {
+  background: rgba(255, 69, 58, 0.16);
+  border: 1px solid rgba(255, 105, 97, 0.55);
+  color: #ffb4af;
+}
+
+.wd-chip-x {
+  opacity: 0.72;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.wd-rule-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.wd-thr-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.wd-thr-lbl {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.wd-thr-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wd-thr-btn.active {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.wd-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ── 即時純碼試算預覽區 ── */
+.wd-preview-box {
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: rgba(138, 180, 248, 0.06);
+  border: 1px solid rgba(138, 180, 248, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wd-preview-idle,
+.wd-preview-empty {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.wd-preview-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wd-metrics {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.wd-metric-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.wd-metric-lbl {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.wd-metric-val {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.wd-metric-val.is-ok { color: var(--ok-accent); }
+.wd-metric-val.is-warn { color: #ffe082; }
+.wd-metric-val.is-ai { color: var(--ai-text); }
+
+.wd-ptabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.wd-ptab-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wd-ptab-btn.active {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+}
+
+.wd-hints-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wd-hints-lbl {
+  font-size: 11.5px;
+  color: #ffb4af;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.wd-hints-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+  padding: 1px 0;
+}
+
+.wd-hints-strip::-webkit-scrollbar { display: none; }
+
+.wd-hint-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px dashed rgba(255, 105, 97, 0.55);
+  background: rgba(255, 69, 58, 0.12);
+  color: #ffb4af;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wd-thumb-strip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  padding: 2px 0;
+  scrollbar-width: thin;
+}
+
+.wd-thumb-card {
+  position: relative;
+  width: 68px;
+  height: 68px;
+  padding: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #14141a;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.wd-thumb-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.wd-thumb-conf {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #b7f5ca;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.wd-preview-tip {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+/* ── WD 特徵統計排行榜 ── */
+.wd-feat-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wd-feat-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wd-search-wrap {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.wd-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.wd-sort-sel {
+  height: 32px;
+  max-width: 112px;
+}
+
+.wd-feat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wd-manual-add {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--ai-border);
+  background: var(--ai-bg);
+  font-size: 12.5px;
+}
+
+.wd-feat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.wd-feat-row.is-role-must {
+  border-color: var(--ok-border);
+  background: rgba(123, 224, 152, 0.08);
+}
+
+.wd-feat-row.is-role-any {
+  border-color: var(--ai-border);
+  background: rgba(138, 180, 248, 0.08);
+}
+
+.wd-feat-row.is-role-not {
+  border-color: rgba(255, 105, 97, 0.45);
+  background: rgba(255, 69, 58, 0.08);
+}
+
+.wd-feat-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wd-feat-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.wd-feat-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.wd-prefix {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.wd-prefix.is-char { background: rgba(196, 154, 255, 0.2); color: #dfc2ff; }
+.wd-prefix.is-rating { background: rgba(251, 188, 5, 0.18); color: #ffe082; }
+
+.wd-feat-diff {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.wd-feat-diff.is-hi { background: var(--ok-bg); color: var(--ok-accent); }
+.wd-feat-diff.is-neg { background: rgba(255, 69, 58, 0.14); color: #ff9a94; }
+
+.wd-feat-score {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.wd-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wd-bar-line {
+  display: grid;
+  grid-template-columns: 28px minmax(40px, 1fr) minmax(56px, auto);
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wd-bar-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.wd-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.wd-bar-fill.is-in { background: var(--ok-accent); }
+.wd-bar-fill.is-out { background: rgba(255, 255, 255, 0.34); }
+
+.wd-bar-num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.wd-bar-num small {
+  color: var(--text-dim);
+}
+
+.wd-role-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wd-role-btn {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wd-role-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.wd-role-btn.is-must {
+  background: rgba(123, 224, 152, 0.24);
+  border-color: var(--ok-accent);
+  color: #c8f9d6;
+}
+
+.wd-role-btn.is-any {
+  background: rgba(138, 180, 248, 0.24);
+  border-color: var(--ai-accent);
+  color: #dce9ff;
+}
+
+.wd-role-btn.is-not {
+  background: rgba(255, 69, 58, 0.24);
+  border-color: #ff7970;
+  color: #ffc2be;
+}
+
+.wd-empty-box {
+  padding: 20px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+/* ── 單圖 WD 詞條快速檢視浮層 ── */
+.wd-inspector {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: rgba(6, 6, 10, 0.84);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.wd-insp-card {
+  width: min(520px, 100%);
+  max-height: 84%;
+  border-radius: 16px;
+  background: #141419;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.wd-insp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wd-insp-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wd-insp-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: #0d0d11;
+}
+
+.wd-insp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wd-insp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.wd-insp-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+/* ── Tag Studio 內純碼規則小卡片與徽章 ── */
+.ts-badge.is-wd {
+  background: rgba(86, 212, 146, 0.16);
+  color: #8df0b8;
+  border: 1px solid rgba(86, 212, 146, 0.42);
+}
+
+.ts-wd-bar {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(86, 212, 146, 0.06);
+  border: 1px solid rgba(86, 212, 146, 0.26);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ts-wd-bar-info {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ts-wd-bar-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #9df0b6;
+}
+
+.ts-wd-bar-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+/* ── 手機響應式（360px / 393px / 412px 零截斷零直排） ── */
+@media (max-width: 959px) {
+  .sheet.wd-sheet {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border-top: none;
+  }
+
+  .wd-header {
+    padding: calc(10px + var(--safe-top)) 12px 8px;
+  }
+
+  .sheet.wd-sheet .sheet-title {
+    font-size: 15px;
+  }
+
+  .wd-ctrl-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .wd-ctrl-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .wd-ctrl-actions .btn-sm {
+    width: 100%;
+    padding: 0 8px;
+    font-size: 12px;
+    min-height: 34px;
+  }
+
+  .wd-layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wd-tag-nav {
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+    padding: 7px 10px;
+    gap: 6px;
+    flex-shrink: 0;
+    scrollbar-width: none;
+  }
+
+  .wd-tag-nav::-webkit-scrollbar { display: none; }
+
+  .wd-tag-item {
+    width: auto;
+    max-width: 170px;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 12px;
+  }
+
+  .wd-main {
+    padding: 10px 12px calc(16px + var(--safe-bottom));
+  }
+
+  /* Tag Studio 手機 3 鈕維持 3 欄剛好寬敞 */
+  .ts-header-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .wd-feat-row,
+  .wd-insp-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+  }
+
+  .wd-feat-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .wd-search-wrap {
+    flex: 1 1 100%;
+  }
+
+  .wd-toolbar-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .wd-sort-sel {
+    flex: 1;
+    max-width: none;
+  }
+
+  .wd-role-grp {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+    gap: 5px;
+  }
+
+  .wd-role-btn {
+    width: 100%;
+    min-height: 32px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
+  }
+
+  .wd-rule-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .wd-rule-actions {
+    justify-content: flex-end;
+  }
+}

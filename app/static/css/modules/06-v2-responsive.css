@@ -1,0 +1,262 @@
+/* Para v2 模組：設定共用排版類與手機響應式適配 */
+
+/* ── 設定面板共用排版工具類（取代重複 inline style） ── */
+.st-seg-full { width: 100%; }
+.st-seg-wrap { width: 100%; flex-wrap: wrap; }
+.st-seg-btn { flex: 1; }
+.st-seg-btn-wide { flex: 1; min-width: 110px; }
+.st-hint-mt6 { margin-top: 6px; }
+.st-hint-mt8 { margin-top: 8px; }
+.st-hint-mb10 { margin: 0 0 10px; }
+.st-hint-mb12 { margin: 0 0 12px; }
+.st-field-compact { margin-top: 10px; margin-bottom: 10px; }
+.st-field-mt12 { margin-top: 12px; margin-bottom: 10px; }
+.st-field-mt8 { margin-top: 8px; margin-bottom: 10px; }
+.st-ai-action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+.st-ai-action-grid .btn-sm { white-space: nowrap; }
+.st-ai-action-span2 { grid-column: 1 / -1; }
+.st-row-gap8 { display: flex; gap: 8px; flex-wrap: wrap; }
+.st-flex1 { flex: 1; }
+.st-text-err { color: #ff9a94; }
+.st-text-ok { color: #7be098; }
+.st-text-center { text-align: center; }
+
+/* ── 手機響應式適配（單手拇指操作） ── */
+@media (max-width: 959px) {
+  .sheet.ts-sheet { height: 94dvh; width: 100vw; max-width: 100vw; }
+  .ts-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .ts-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+  }
+  .ts-header-left {
+    order: 0;
+  }
+  .ts-close-btn {
+    order: 0;
+  }
+  .ts-header-actions {
+    order: 0;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .ts-header-actions .btn-sm {
+    width: 100%;
+    padding: 0 8px;
+    font-size: 12.5px;
+    min-height: 34px;
+  }
+  .ts-layout { grid-template-columns: minmax(0, 1fr); }
+  .ts-sidebar { border-right: none; }
+  .ts-detail { display: none; }
+  .sheet.ts-sheet.is-mobile-detail .ts-sidebar { display: none; }
+  .sheet.ts-sheet.is-mobile-detail .ts-detail { display: block; }
+  .sheet.ts-sheet.is-mobile-detail .ts-mobile-back { display: inline-flex; }
+
+  .tr-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 54%) minmax(0, 46%);
+  }
+  .tr-panel {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .tr-desktop-search-sec, .tr-help-toggle, .tr-stat-mini { display: none; }
+  .tr-mobile-more-btn { display: inline-flex; }
+  .tr-quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tr-key-hint { display: none; }
+
+  /* 手機端煉丹／AI 對話視窗貼頂全高滿版，最大化閱讀與詞條視野 */
+  .sheet.ai-chat-sheet {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border-top: none;
+  }
+  .ai-chat-header {
+    padding: calc(8px + var(--safe-top)) 10px 7px;
+    gap: 6px;
+  }
+  .ai-chat-header .sheet-title,
+  .exp-sheet .sheet-title {
+    font-size: 15px;
+  }
+  .ai-chat-head-actions {
+    gap: 2px;
+  }
+  .ai-chat-head-actions .btn-sm {
+    padding: 0 7px;
+    min-height: 28px;
+    font-size: 11.5px;
+  }
+  .aic-mode-tab {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 11.5px;
+    gap: 3px;
+  }
+  .aic-alchemy-tray {
+    padding: 6px 10px;
+  }
+  .aic-tag-pool {
+    max-height: 128px;
+  }
+  .ai-chat-messages {
+    padding: 10px 12px;
+  }
+  .ai-chat-composer {
+    padding: 7px 10px calc(8px + var(--safe-bottom));
+  }
+  .ai-guard-pill {
+    padding: 1px 6px;
+    font-size: 10.5px;
+  }
+  .viewer.is-expand-open .viewer-nav-arrow {
+    top: calc(10px + var(--safe-top));
+    bottom: auto;
+    transform: none;
+    width: 30px;
+    height: 30px;
+  }
+  .viewer.is-expand-open .viewer-nav-arrow.prev {
+    left: 74px;
+    right: auto;
+  }
+  .viewer.is-expand-open .viewer-nav-arrow.next {
+    left: 110px;
+    right: auto;
+  }
+  .exp-dock {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: calc(68px + var(--safe-bottom));
+    transform: none;
+    width: auto;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .exp-overlay.is-in-modal .exp-dock {
+    bottom: calc(14px + var(--safe-bottom));
+  }
+  .exp-dock-btn {
+    justify-content: center;
+    height: 38px;
+    padding: 0 5px;
+    gap: 3px;
+    font-size: 11.5px;
+    border-radius: 11px;
+  }
+  .exp-lbl-desktop {
+    display: none;
+  }
+  .exp-lbl-mobile {
+    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .exp-prompt-popover {
+    left: 8px;
+    right: 8px;
+    top: auto;
+    bottom: calc(114px + var(--safe-bottom));
+    transform: none;
+    width: auto;
+  }
+  .exp-overlay.is-in-modal .exp-prompt-popover {
+    bottom: calc(60px + var(--safe-bottom));
+  }
+  .exp-canvas {
+    left: 10px;
+    right: 10px;
+    top: calc(52px + var(--safe-top));
+    width: auto;
+    max-height: calc(100dvh - 178px - var(--safe-top) - var(--safe-bottom));
+  }
+  .exp-overlay.has-prompt-open .exp-canvas {
+    max-height: calc(100dvh - 332px - var(--safe-top) - var(--safe-bottom));
+  }
+  .exp-canvas.is-collapsed {
+    left: auto;
+    right: 10px;
+    width: auto;
+    max-width: calc(100vw - 20px);
+  }
+  .sheet.dl-sheet {
+    width: 100vw;
+    max-width: 100vw;
+  }
+  .dl-toolbar {
+    padding: 8px 12px;
+  }
+  .dl-job-actions {
+    gap: 4px;
+  }
+  .dl-job-actions .btn-sm {
+    padding: 0 8px;
+    min-height: 30px;
+    font-size: 12px;
+  }
+  .sheet.pm-sheet,
+  .sheet.aic-picker-sheet,
+  .sheet.ts-sp-sheet,
+  .sheet.rs-sheet {
+    width: 100vw;
+    max-width: 100vw;
+  }
+
+  /* 手機 360px (1.15x 字體) / 393px / 412px 篩選抽屜與集合列緊湊防溢位 */
+  .sheet-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ts-filter-seg-block {
+    padding: 8px;
+    gap: 7px;
+  }
+  .ts-filter-row {
+    gap: 6px;
+  }
+  .ts-filter-label {
+    width: 30px;
+    font-size: 11.5px;
+  }
+  .ts-seg-group .seg-btn {
+    min-height: 30px;
+    padding: 0 4px;
+    font-size: 11.5px;
+  }
+  .ts-search-footer,
+  .col-sheet-footer {
+    gap: 6px;
+    padding: 10px 12px calc(12px + var(--safe-bottom));
+  }
+  .ts-search-footer .btn,
+  .col-sheet-footer .btn {
+    padding: 0 10px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .ts-save-col-btn,
+  .col-del-btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .home-col-card {
+    min-width: 104px;
+    max-width: 168px;
+  }
+}

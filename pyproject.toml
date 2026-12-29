@@ -1,0 +1,32 @@
+[project]
+name = "para-public"
+version = "0.1.0"
+description = "Para - Private local-first media shelf (public whiteboard edition)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+    "argon2-cffi>=23.1.0",
+    "webauthn>=2.5.0",
+    "pillow>=11.0.0",
+    "pillow-heif>=0.20.0",
+    "numpy>=1.26.0",
+    "onnxruntime>=1.20.0",
+    "httpx>=0.28.0",
+    "yt-dlp>=2025.1.0",
+    "gallery-dl>=1.28.0",
+    "pystray>=0.19.5",
+    "qrcode[pil]>=8.0",
+    "imageio-ffmpeg>=0.5.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_default_fixture_loop_scope = "function"

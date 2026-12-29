@@ -1,0 +1,913 @@
+/* Para v2 模組化樣式：Tag Studio、Triage 極速整理台、文字擴寫、AI/人工標籤視覺、效能加速與 Undo Toast */
+
+:root {
+  --ai-accent: #8ab4f8;
+  --ai-text: #cfe0ff;
+  --ai-bg: rgba(138, 180, 248, 0.14);
+  --ai-border: rgba(138, 180, 248, 0.42);
+  --ok-accent: #7be098;
+  --ok-bg: rgba(123, 224, 152, 0.14);
+  --ok-border: rgba(123, 224, 152, 0.45);
+  --warn-accent: #fbbc05;
+}
+
+/* ── 統一極簡自繪 SVG 行內圖示系統（取代全部系統 Emoji） ── */
+.ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  vertical-align: -0.15em;
+}
+
+.ico svg {
+  width: 100%;
+  height: 100%;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ico.is-xs { width: 11px; height: 11px; }
+.ico.is-sm { width: 13px; height: 13px; }
+.ico.is-md { width: 16px; height: 16px; }
+.ico.is-lg { width: 20px; height: 20px; }
+.ico.is-hero { width: 30px; height: 30px; }
+
+.ico-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-sm,
+.seg-btn-select,
+.tr-mini-btn,
+.ts-filter-chip,
+.ts-badge,
+.tile-ai-pill,
+.cat-ai-badge,
+.viewer-tag-pill,
+.ts-meta-ai,
+.ts-ai-cleanup-title,
+.ts-dryrun-badge,
+.ts-dryrun-head strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.btn-danger-outline {
+  background: rgba(255, 69, 58, 0.1);
+  color: #ff827a;
+  border: 1px solid rgba(255, 69, 58, 0.42);
+}
+
+.btn-danger-outline:hover:not(:disabled) {
+  background: rgba(255, 69, 58, 0.2);
+  border-color: rgba(255, 105, 97, 0.65);
+}
+
+.tile-ai-pill,
+.cat-ai-badge,
+.ts-badge,
+.viewer-tag-pill,
+.ts-meta-ai,
+.ts-dryrun-badge {
+  gap: 3px;
+}
+
+/* ── 效能加速：跳過螢幕外數千張卡片繪製、消除 Android WebView 影片模糊合成層掉幀 ── */
+.media-tile {
+  content-visibility: auto;
+  contain: layout paint style;
+  contain-intrinsic-size: 180px 240px;
+}
+
+.video-pill {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.video-pill.is-gif-pill {
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tile-ai-pill {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(14, 24, 42, 0.84);
+  border: 1px solid var(--ai-border);
+  color: var(--ai-text);
+  pointer-events: none;
+}
+
+.tile-ai-pill.is-low {
+  border-color: rgba(251, 188, 5, 0.7);
+  color: #ffe082;
+}
+
+.tile-rev-pill {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  background: rgba(20, 42, 28, 0.8);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-accent);
+  pointer-events: none;
+}
+
+/* ── 頂欄精簡按鈕（霧化切換 / 標籤管理 / 極速整理） ── */
+.topbar-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.topbar-pill-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.topbar-pill-btn.is-icon-only {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+.topbar-pill-btn.is-blur-on {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.topbar-pill-btn.is-triage {
+  border-color: var(--ai-border);
+  background: var(--ai-bg);
+  color: var(--ai-text);
+}
+
+/* ── 首頁 AI 待審核極速整理橫幅 ── */
+.ai-review-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, rgba(138, 180, 248, 0.14), rgba(138, 180, 248, 0.05));
+  border: 1px dashed var(--ai-border);
+}
+
+.ai-review-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+
+.ai-review-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: rgba(138, 180, 248, 0.16);
+  border: 1px solid var(--ai-border);
+  color: var(--ai-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ai-review-meta {
+  min-width: 0;
+}
+
+.ai-review-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ai-text);
+}
+
+.ai-review-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inbox-pill.is-ai {
+  background: rgba(138, 180, 248, 0.22);
+  color: var(--ai-text);
+}
+
+.ai-review-triage-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ai-review-triage-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+}
+
+.cat-pin-star {
+  display: inline-flex;
+  align-items: center;
+  color: #fbbc05;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.cat-ai-badge.is-pending {
+  background: rgba(138, 180, 248, 0.2);
+  border-color: var(--ai-border);
+  color: var(--ai-text);
+}
+
+.cat-ai-badge.is-skip {
+  background: rgba(196, 154, 255, 0.22);
+  border-color: rgba(196, 154, 255, 0.5);
+  color: #e4cdff;
+}
+
+/* ── 互動式 Undo Toast ── */
+.toast.has-action {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding-right: 10px;
+}
+
+.toast-action-btn {
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ── Viewer LQIP 與左側透明堆疊標籤（由低至高、由左至右、最多佔左半側） ── */
+.viewer-lqip {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: blur(8px);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.viewer-tag-dock {
+  position: fixed;
+  left: 10px;
+  bottom: calc(64px + var(--safe-bottom));
+  z-index: 5012;
+  max-width: min(50vw, 260px);
+  max-height: 44dvh;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-content: flex-start;
+  justify-content: flex-start;
+  gap: 5px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.viewer-tag-dock::-webkit-scrollbar {
+  display: none;
+}
+
+.viewer-tag-dock.is-video {
+  bottom: calc(114px + var(--safe-bottom));
+}
+
+.viewer-tag-dock .viewer-tag-pill {
+  pointer-events: auto;
+  cursor: pointer;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 1;
+  background: rgba(10, 10, 14, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.48);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.82);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.viewer-tag-dock .viewer-tag-pill > span:not(.ico) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.viewer-tag-dock .viewer-tag-pill:active,
+.viewer-tag-dock .viewer-tag-pill:hover {
+  opacity: 1;
+  background: rgba(20, 20, 28, 0.65);
+}
+
+.viewer-tag-dock .viewer-tag-pill.is-ai {
+  background: rgba(18, 32, 58, 0.42);
+  border: 1px solid rgba(138, 180, 248, 0.94);
+  color: #dceaff;
+}
+
+.viewer-tag-dock .viewer-tag-pill.is-format {
+  opacity: 0.92;
+  background: rgba(10, 10, 14, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.viewer-tag-dock .viewer-tag-pill.is-untagged {
+  opacity: 0.92;
+  background: rgba(10, 10, 14, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.viewer.hud-hidden .viewer-tag-dock,
+.viewer.hud-hidden .viewer-tag-dock .viewer-tag-pill {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viewer-tag-pill.is-ai {
+  background: var(--ai-bg);
+  border: 1px solid rgba(138, 180, 248, 0.72);
+  color: var(--ai-text);
+}
+
+.viewer-tag-pill.is-format {
+  opacity: 0.65;
+}
+
+/* ── 瀑布流批次多選工作台（獨立左右分槽不遮擋、一鍵快貼條、選取模式卡片微標） ── */
+.view-gallery.is-select-mode .content {
+  padding-bottom: calc(168px + var(--safe-bottom));
+}
+
+.dock-strip {
+  overflow: hidden;
+  gap: 8px;
+}
+
+.dock-strip-group {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-right: 4px;
+}
+
+.dock-strip-group::-webkit-scrollbar {
+  display: none;
+}
+
+.dock-strip-right {
+  position: static;
+  flex-shrink: 0;
+  padding-left: 8px;
+  border-left: 1px solid rgba(255, 255, 255, 0.09);
+  background: transparent;
+}
+
+.dock-batch-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px 8px;
+}
+
+.dock-batch-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.dock-batch-sel-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dock-batch-sel-btns .btn-sm {
+  min-height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.dock-quick-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.dock-quick-tags::-webkit-scrollbar {
+  display: none;
+}
+
+.dock-qtag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, opacity 0.12s ease, transform 0.1s ease;
+}
+
+.dock-qtag-chip:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.dock-qtag-chip:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.dock-qtag-chip.is-pinned {
+  border-color: rgba(251, 188, 5, 0.42);
+  background: rgba(251, 188, 5, 0.1);
+}
+
+.dock-qtag-chip.is-more {
+  border-style: dashed;
+  border-color: var(--ai-border);
+  background: var(--ai-bg);
+  color: var(--ai-text);
+}
+
+.dock-batch-stack .dock-batch-row {
+  padding: 2px 0 0;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dock-batch-stack .dock-batch-row::-webkit-scrollbar {
+  display: none;
+}
+
+.dock-batch-stack .dock-batch-row .btn-sm {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 34px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 4px;
+}
+
+.dock-batch-stack .dock-batch-sep {
+  min-width: 2px;
+}
+
+.dock-batch-stack .viewer-del-mini {
+  flex-shrink: 0;
+}
+
+.section-head .btn-sm {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.viewer-nav-arrow svg {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tile-tags-strip {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 5px;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.masonry.select-mode .tile-tags-strip {
+  display: flex;
+}
+
+.masonry.select-mode .tile-ai-pill,
+.masonry.select-mode .tile-rev-pill {
+  bottom: 29px;
+}
+
+.masonry.select-mode .video-pill {
+  top: 7px;
+  bottom: auto;
+}
+
+.tile-tag-mini {
+  max-width: 78px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #f0f0f5;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tile-tag-mini.is-empty {
+  color: var(--text-dim);
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.68);
+}
+
+.tile-tag-mini.is-ai {
+  border-color: var(--ai-border);
+  color: var(--ai-text);
+}
+
+.seg-btn-select.is-ai-on {
+  background: var(--ai-bg);
+  border-color: var(--ai-border);
+  color: var(--ai-text);
+}
+
+.quick-scope-btn.is-ai-scope {
+  border-color: var(--ai-border);
+  background: var(--ai-bg);
+  color: var(--ai-text);
+}
+
+/* ── 統一標籤膠囊選擇器（含三態加減與即時新建） ── */
+.tcp-quick-create {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px dashed var(--ai-border);
+  background: var(--ai-bg);
+  color: var(--ai-text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tcp-quick-create svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.2;
+}
+
+.tag-chip.is-add {
+  background: var(--ok-bg);
+  border-color: var(--ok-border);
+  color: #b7f5ca;
+}
+
+.tag-chip.is-remove {
+  background: rgba(255, 69, 58, 0.16);
+  border-color: rgba(255, 105, 97, 0.6);
+  color: #ffb4af;
+  text-decoration: line-through;
+}
+
+.tcp-badge {
+  font-weight: 800;
+  margin-right: 3px;
+}
+
+.tcp-pin {
+  display: inline-flex;
+  align-items: center;
+  color: #fbbc05;
+  margin-right: 3px;
+}
+
+/* ── 主頁封面卡左手側選單按鈕與集合格位微標 ── */
+.cat-menu-btn {
+  left: 8px;
+  right: auto;
+}
+
+.cat-col-ico {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ai-accent);
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+
+.cat-ai-badge.is-col {
+  background: rgba(138, 180, 248, 0.16);
+  border-color: var(--ai-border);
+  color: var(--ai-text);
+}
+
+/* ── 新增標籤區內的附加功能區（新增集合） ── */
+.add-addon-box {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── 無標籤規整長方格（3 / 4 / 5 / 6 欄，統一 3:4） ── */
+.untagged-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 640px) {
+  .untagged-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+
+@media (min-width: 960px) {
+  .untagged-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .untagged-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.untagged-grid .media-tile {
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
+  contain-intrinsic-size: 120px 160px;
+}
+
+.untagged-grid .media-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.untagged-grid.select-mode .select-check {
+  display: flex;
+}
+
+.untagged-grid.select-mode .tile-tags-strip {
+  display: flex;
+}
+
+.untagged-grid.select-mode .tile-ai-pill,
+.untagged-grid.select-mode .tile-rev-pill {
+  bottom: 29px;
+}
+
+.untagged-grid.select-mode .video-pill {
+  top: 7px;
+  bottom: auto;
+}
+
+/* ── 篩選抽屜排序／類型／狀態分組 ── */
+.ts-sheet-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ts-filter-seg-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.ts-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ts-filter-label {
+  width: 34px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ts-seg-group {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.ts-seg-group .seg-btn {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ts-search-footer,
+.col-sheet-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ts-save-col-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 40px;
+  padding: 0 11px;
+}
+
+.ts-apply-btn,
+.col-save-btn {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.col-del-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 40px;
+  padding: 0 10px;
+}
+
+/* ── 看圖頁標籤視窗：卸除全螢幕暗幕與霧化，純 40% 透明底直對原圖＋清楚實線描邊 ── */
+.modal-root.is-clear-backdrop,
+.modal-root:has(> .sheet.is-translucent-tags) {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sheet.is-translucent-tags {
+  background: rgba(10, 10, 14, 0.40);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: rgba(255, 255, 255, 0.34);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+.sheet.is-translucent-tags .sheet-header,
+.sheet.is-translucent-tags .sheet-footer {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.sheet.is-translucent-tags .input {
+  background: rgba(10, 10, 14, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.56);
+  color: #ffffff;
+}
+
+.sheet.is-translucent-tags .btn-secondary {
+  background: rgba(10, 10, 14, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.54);
+  color: #ffffff;
+}
+
+.sheet.is-translucent-tags .tag-chip {
+  background: rgba(10, 10, 14, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.42);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.78);
+}
+
+.sheet.is-translucent-tags .tag-chip:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.sheet.is-translucent-tags .tag-chip.active {
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  color: #0b0b0e;
+  text-shadow: none;
+}
+
+.sheet.is-translucent-tags .tcp-quick-create {
+  border: 1px solid rgba(138, 180, 248, 0.9);
+  background: rgba(18, 32, 58, 0.44);
+}
+
+.sheet.is-translucent-tags .ts-ai-cleanup-box {
+  background: rgba(18, 32, 58, 0.40);
+  border: 1px solid rgba(138, 180, 248, 0.85);
+}
+
+.sheet.is-translucent-tags .form-hint {
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.75);
+}

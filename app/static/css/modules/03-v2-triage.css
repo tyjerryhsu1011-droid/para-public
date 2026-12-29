@@ -1,0 +1,336 @@
+/* Para v2 模組：Triage 極速整理台 */
+
+/* ── Triage 極速整理工作台（大圖永不遮擋） ── */
+.triage-root {
+  position: fixed;
+  inset: 0;
+  z-index: 5200;
+  background: #000000;
+  color: var(--text);
+}
+
+.tr-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding-top: var(--safe-top);
+  padding-bottom: var(--safe-bottom);
+}
+
+.tr-topbar {
+  flex-shrink: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: #08080a;
+}
+
+.tr-progress-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tr-progress-fill {
+  height: 100%;
+  background: var(--ai-accent);
+  transition: width 0.2s ease;
+}
+
+.tr-topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.tr-counter {
+  font-size: 13px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-counter strong { color: var(--text); }
+.tr-stat-mini { color: var(--ok-accent); }
+
+.tr-top-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tr-workspace {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 370px;
+}
+
+.tr-stage {
+  position: relative;
+  min-height: 0;
+  background: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.tr-img, .tr-video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.tr-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #0c0c10;
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.tr-controls-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+}
+
+.tr-section {
+  margin-bottom: 14px;
+}
+
+.tr-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.tr-mini-acts {
+  display: flex;
+  gap: 6px;
+}
+
+.tr-mini-btn {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.tr-mini-btn.is-ai { border-color: var(--ai-border); color: var(--ai-text); }
+.tr-mini-btn.is-danger { border-color: rgba(255, 105, 97, 0.45); color: #ff9a94; }
+
+.tr-current-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tr-tag-empty {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.tr-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tr-pill.is-ai {
+  background: var(--ai-bg);
+  border: 1px dashed var(--ai-border);
+  color: var(--ai-text);
+}
+
+.tr-pill.is-manual {
+  background: #ffffff;
+  border: 1px solid #ffffff;
+  color: #000000;
+}
+
+.tr-pill.is-fmt {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-dim);
+  cursor: default;
+}
+
+.tr-pill-x {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.72;
+}
+
+.tr-low-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn-accent);
+}
+
+.tr-ai-summary {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+
+.tr-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.tr-quick-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.tr-quick-chip.active {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+  font-weight: 700;
+}
+
+.tr-key-hint {
+  font-size: 10px;
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.tr-quick-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-extra-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tr-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: #08080a;
+}
+
+.tr-act-del svg, #tr-undo-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+}
+
+.tr-act-confirm {
+  flex: 1;
+}
+
+.tr-help-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.78);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 10;
+}
+
+.tr-help-card {
+  background: #141418;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 18px 20px;
+  max-width: 440px;
+  width: 100%;
+}
+
+.tr-help-card h4 { margin: 0 0 12px; }
+
+.tr-help-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.tr-help-grid kbd {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-family: inherit;
+  margin-right: 4px;
+}
+
+.tr-done-screen {
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.tr-done-card {
+  max-width: 380px;
+  width: 100%;
+  text-align: center;
+  padding: 28px 24px;
+  border-radius: 20px;
+  background: #111116;
+  border: 1px solid var(--border);
+}
+
+.tr-done-icon {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+  color: var(--ok-accent);
+}
+.tr-done-stats { color: var(--text-muted); font-size: 14px; margin: 10px 0 22px; }
+
+.tr-mobile-more-btn { display: none; }
+.sheet.tr-half-sheet { max-height: 54dvh; }
