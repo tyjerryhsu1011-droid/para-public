@@ -183,3 +183,25 @@ def test_preset_engine_and_story_stream_sse(tmp_path: Path):
     assert jobs and "規則 0" in jobs[0]["thought"]
     assert jobs[0]["engine_state"]["values"]["trust"] == 50
     db.close()
+
+
+def test_repetition_loop_guard_allows_wide_markdown_tables():
+    from app.services.ai_runtime import RepetitionLoopGuard
+
+    wide_tables = (
+        "1. 變數黑板設定表\n\n"
+        "| 鍵名 | 顯示名 | 型別 | 初始值 | 上下限 / 隨機起迄 | 絕密 | 用途說明 | 結束狀態詞建議 |\n"
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n"
+        "| bid | 出價 | number | 100 | 0~500 | 否 | 玩家目前出價 | 成交 |\n",
+        "| " + " | ".join(f"C{i}" for i in range(12)) + " |\n|" + " --- |" * 12 + "\n",
+        "|" + ":---:|" * 10 + "\n",
+        "章節標題\n\n" + ("-" * 48) + "\n\n內文繼續。",
+    )
+    for sample in wide_tables:
+        g = RepetitionLoopGuard()
+        for ch in sample:
+            assert g.feed(ch) is False, f"寬版 Markdown 結構遭誤殺：{sample[:80]}"
+
+    # 真正失控的超長分隔列（>= 240 字元）仍須煞車
+    g_runaway = RepetitionLoopGuard()
+    assert g_runaway.feed("表頭\n" + ("| :--- " * 60)) is True

@@ -17,6 +17,8 @@ from app.config import ConfigManager, resolve_project_path
 
 _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _SOFT_REPEAT_CHARS = frozenset(" \t\r\n-=_*.…~～")
+# Markdown 表格分隔列（| :--- |）、水平線、縮排等結構性字元，避免寬表格誤觸復讀煞車
+_STRUCTURAL_MARKUP_CHARS = frozenset(" \t\r\n|-:=+_*~`")
 
 
 class RepetitionLoopGuard:
@@ -62,7 +64,7 @@ class RepetitionLoopGuard:
         run = 1
         while run < n and tail[n - 1 - run] == last_ch:
             run += 1
-        single_limit = 20 if last_ch in _SOFT_REPEAT_CHARS else 12
+        single_limit = 80 if last_ch in _SOFT_REPEAT_CHARS else 12
         if run >= single_limit:
             return (1, run, f"single_char_x{run}")
 
@@ -89,6 +91,9 @@ class RepetitionLoopGuard:
                 reps += 1
                 pos -= period
             if reps >= need:
+                # 寬版 Markdown 表格分隔列（如 8 欄 | :--- |）在正常長度內不算復讀，超過 240 字元才視為失控
+                if all(ch in _STRUCTURAL_MARKUP_CHARS for ch in unit) and (period * reps) < 240:
+                    continue
                 return (period, reps, f"ngram_{period}x{reps}")
         return None
 
