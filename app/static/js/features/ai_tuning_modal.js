@@ -40,6 +40,7 @@ export async function openAiTuningModal({
   sess = null,
   availableModels = [],
   activeModel = '',
+  importedSetup = null,
   onModelChange = null,
   onApplyPrompt = null,
   onSavedDefault = null,
@@ -61,8 +62,8 @@ export async function openAiTuningModal({
   let activePresetId = null;
   let fewShotRaw = '';
 
-  const initPrompt = normalizeText(sess?.storySystemPrompt ?? '');
-  let curEngine = normalizeEngineConfig(sess?.engineConfig || createEmptyEngineConfig());
+  const initPrompt = normalizeText(importedSetup?.prompt ?? sess?.storySystemPrompt ?? '');
+  let curEngine = normalizeEngineConfig(importedSetup?.engine || sess?.engineConfig || createEmptyEngineConfig());
   let engineEditor = null;
 
   openOv(`
@@ -487,20 +488,26 @@ export async function openAiTuningModal({
     }
   });
 
-  // 並行載入預設組與文風範本；若目前提示詞吻合已存預設則自動對焦方便原地編輯
+  // 並行載入預設組與文風範本；若為外部匯入設定則保留匯入內容並對焦預設名稱方便直接另存
   Promise.allSettled([api.listAiPresets(), api.getAiPrompts()]).then(([pRes, pmRes]) => {
     if (!rootEl.querySelector('.aic-tune-sheet')) return;
     if (pRes.status === 'fulfilled') {
       presets = normalizePresets(pRes.value);
-      const curNow = normalizeText(promptEl?.value);
-      const autoHit = curNow
-        ? presets.find((p) => !isBuiltinPreset(p) && normalizeText(p.prompt) === curNow)
-        : null;
-      if (autoHit) {
-        loadPresetIntoEditor(autoHit);
-      } else {
+      if (importedSetup) {
         renderPresets();
         syncEditStateUI();
+        presetNameEl?.focus();
+      } else {
+        const curNow = normalizeText(promptEl?.value);
+        const autoHit = curNow
+          ? presets.find((p) => !isBuiltinPreset(p) && normalizeText(p.prompt) === curNow)
+          : null;
+        if (autoHit) {
+          loadPresetIntoEditor(autoHit);
+        } else {
+          renderPresets();
+          syncEditStateUI();
+        }
       }
     } else if (presetsWrap) {
       presetsWrap.innerHTML = '<span class="form-hint">預設載入失敗</span>';

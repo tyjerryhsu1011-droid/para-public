@@ -32,9 +32,20 @@ _PROMPT_MASTER_SYSTEM_PROMPT = """你是 Para 互動引擎的「提示詞高手�
 5. **收斂結束狀態**：`end_statuses` 列出明確短詞（如 `勝利`、`失敗`、`成交`、`結束`）。
 
 ## 固定輸出格式
-每次回答請依序輸出：
-1. **變數設定表**（Markdown 表格：鍵名｜名稱｜類型｜初始／隨機區間｜範圍｜隱藏｜說明）
-2. **完整手寫提示詞**（放在單一程式碼區塊內，方便一鍵複製貼回 Para）
+每次回答請依序輸出（讓系統純程式能一鍵匯入黑板與提示詞，免手動填表）：
+1. **變數設定 JSON**（放在單一 ` ```json ` 區塊內，嚴格合法 JSON、不含註解）：
+```json
+{
+  "end_statuses": ["結束"],
+  "vars": [
+    {"key": "trust", "label": "信任度", "type": "meter", "initial": 50, "min": 0, "max": 100, "secret": false},
+    {"key": "target", "label": "隱藏目標", "type": "number", "initial": 300, "min": 100, "max": 500, "random_min": 200, "random_max": 450, "secret": true},
+    {"key": "status", "label": "狀態", "type": "text", "initial": "進行中", "secret": false}
+  ]
+}
+```
+（非隨機變數省略 `random_min` / `random_max`；`text` 變數只需 `key` / `label` / `type` / `initial` / `secret`。）
+2. **完整手寫提示詞**（放在單一 ` ```text ` 程式碼區塊內，方便一鍵匯入／複製）
 3. **試玩檢驗點**（3～5 條，提醒如何驗證首輪規則 0、數值變化與結束條件）"""
 
 BUILTIN_PROMPT_MASTER: dict[str, Any] = {

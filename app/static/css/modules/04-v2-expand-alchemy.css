@@ -587,6 +587,12 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.aie-vars-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ai-msg-act-btn.is-import {
+  color: #a7f3d0;
+  border-color: rgba(110, 231, 183, 0.4);
+  background: rgba(110, 231, 183, 0.1);
+}
 .aie-toggles { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
 .aie-vars-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .aie-var-row {

@@ -16,6 +16,7 @@ import {
   shortModelLabel,
 } from './features/alchemy_tray.js';
 import { createEmptyEngineConfig, initEngineState, normalizeEngineConfig } from './features/ai_engine/engine_core.js';
+import { extractInteractiveSetupFromReply } from './features/ai_engine/engine_import.js';
 import { bindMarkdownCopyButtons, renderMarkdown } from './ui/markdown.js';
 
 const MAX_RENDERED_TURNS = 30;
@@ -362,6 +363,15 @@ export function createAiChatController({
         : '';
 
       const showActions = Boolean(msg.content && !msg.streaming && !msg.error);
+      let importSetup = null;
+      if (showActions) {
+        const len = msg.content.length;
+        if (msg._importCacheLen !== len) {
+          msg._importCacheLen = len;
+          msg._importCache = extractInteractiveSetupFromReply(msg.content);
+        }
+        importSetup = msg._importCache;
+      }
       return `
         <div class="ai-msg is-ai${msg.error ? ' is-error' : ''}" data-msg-id="${msg.id}">
           <div class="ai-bubble is-ai">
@@ -369,6 +379,7 @@ export function createAiChatController({
             <div class="ai-msg-body">${bodyHtml}${msg.streaming && msg.content ? '<span class="ai-cursor" aria-hidden="true"></span>' : ''}</div>
             ${showActions ? `
               <div class="ai-msg-actions">
+                ${importSetup ? `<button type="button" class="ai-msg-act-btn is-import" data-import-engine="${msg.id}">匯入互動設定</button>` : ''}
                 ${hasThought ? `<button type="button" class="ai-msg-act-btn${msg.thoughtOpen ? ' is-active' : ''}" data-thought-msg="${msg.id}">小抄</button>` : ''}
                 <button type="button" class="ai-msg-act-btn" data-copy-msg="${msg.id}">複製</button>
                 <button type="button" class="ai-msg-act-btn" data-edit-fs-msg="${msg.id}">編輯存範本</button>
@@ -519,7 +530,55 @@ export function createAiChatController({
     });
   }
 
+  function openTuningWith(sess, importedSetup = null) {
+    openAiTuningModal({
+      sess,
+      availableModels: getAvailableModels(),
+      activeModel: getActiveWriterModel(),
+      importedSetup,
+      onModelChange: switchWriterModel,
+      onApplyPrompt: (val, nextEngine = null) => {
+        sess.storySystemPrompt = val;
+        sess.storyPromptDirty = true;
+        if (nextEngine && typeof nextEngine === 'object') {
+          sess.engineConfig = normalizeEngineConfig(nextEngine);
+          sess.engineState = sess.engineConfig.enabled ? initEngineState(sess.engineConfig) : null;
+          sess.revealSecrets = false;
+          renderEngineBar(sess);
+        }
+      },
+      onSavedDefault: async (val) => {
+        if (typeof onSaveSystemPrompt === 'function') {
+          await onSaveSystemPrompt(val, 'story_alchemy');
+        } else {
+          await api.updateAiPrompts({ story_alchemy: val });
+        }
+        sess.storySystemPrompt = val;
+        sess.storyPromptDirty = true;
+        await onRefreshAiStatus?.();
+      },
+      openSubmodalOverlay,
+      closeSubmodal,
+      submodalRoot,
+      icons,
+      toast,
+    });
+  }
+
   function bindMessageButtons(sess, listEl) {
+    listEl.querySelectorAll('[data-import-engine]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const msg = sess.history.find((m) => String(m.id) === btn.dataset.importEngine);
+        const setup = msg?._importCache || (msg?.content ? extractInteractiveSetupFromReply(msg.content) : null);
+        if (!setup) {
+          toast('找不到可匯入的互動設定', true);
+          return;
+        }
+        openTuningWith(sess, setup);
+        toast(`已匯入 ${setup.engine.vars.length} 個變數，確認後可套用或另存預設`);
+      });
+    });
+
     listEl.querySelectorAll('[data-thought-msg]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const msg = sess.history.find((m) => String(m.id) === btn.dataset.thoughtMsg);
@@ -948,39 +1007,7 @@ export function createAiChatController({
       }
     });
 
-    hostEl.querySelector('#aic-tuning-btn')?.addEventListener('click', () => {
-      openAiTuningModal({
-        sess,
-        availableModels: getAvailableModels(),
-        activeModel: getActiveWriterModel(),
-        onModelChange: switchWriterModel,
-        onApplyPrompt: (val, nextEngine = null) => {
-          sess.storySystemPrompt = val;
-          sess.storyPromptDirty = true;
-          if (nextEngine && typeof nextEngine === 'object') {
-            sess.engineConfig = normalizeEngineConfig(nextEngine);
-            sess.engineState = sess.engineConfig.enabled ? initEngineState(sess.engineConfig) : null;
-            sess.revealSecrets = false;
-            renderEngineBar(sess);
-          }
-        },
-        onSavedDefault: async (val) => {
-          if (typeof onSaveSystemPrompt === 'function') {
-            await onSaveSystemPrompt(val, 'story_alchemy');
-          } else {
-            await api.updateAiPrompts({ story_alchemy: val });
-          }
-          sess.storySystemPrompt = val;
-          sess.storyPromptDirty = true;
-          await onRefreshAiStatus?.();
-        },
-        openSubmodalOverlay,
-        closeSubmodal,
-        submodalRoot,
-        icons,
-        toast,
-      });
-    });
+    hostEl.querySelector('#aic-tuning-btn')?.addEventListener('click', () => openTuningWith(sess, null));
 
     hostEl.querySelector('#aic-pick-media-btn')?.addEventListener('click', () => {
       openLibraryMediaPickerModal({

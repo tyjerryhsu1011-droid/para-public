@@ -7,6 +7,7 @@ import {
   normalizeEngineConfig,
   sanitizeVarKey,
 } from './engine_core.js';
+import { scanVariablesFromPrompt } from './engine_import.js';
 
 function insertAtCursor(textarea, snippet) {
   if (!textarea) return;
@@ -96,7 +97,10 @@ export function createEngineEditor({
 
         <div class="aie-vars-head">
           <span class="field-label">變數黑板（${cfg.vars.length} / ${MAX_ENGINE_VARS}）</span>
-          <button type="button" class="btn btn-secondary btn-sm" id="aie-add-var" ${cfg.vars.length >= MAX_ENGINE_VARS ? 'disabled' : ''}>＋ 新增變數</button>
+          <div class="aie-vars-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="aie-scan-vars" title="只補齊黑板缺少的變數，不覆蓋已調好的設定">掃描 {變數} 補齊</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="aie-add-var" ${cfg.vars.length >= MAX_ENGINE_VARS ? 'disabled' : ''}>＋ 新增變數</button>
+          </div>
         </div>
 
         <div class="aie-vars-list" id="aie-vars-list">
@@ -165,6 +169,20 @@ export function createEngineEditor({
         .map((s) => s.trim().slice(0, 32))
         .filter(Boolean);
       emitChange();
+    });
+
+    containerEl.querySelector('#aie-scan-vars')?.addEventListener('click', () => {
+      const text = promptTextareaEl?.value || '';
+      const added = scanVariablesFromPrompt(text, cfg.vars);
+      if (added.length === 0) {
+        toast?.(text.trim() ? '黑板已包含所有掃描到的變數' : '手寫框目前為空');
+        return;
+      }
+      cfg.enabled = true;
+      cfg.vars.push(...added);
+      render();
+      onChange?.(getValue());
+      toast?.(`已補入 ${added.length} 個變數，請確認初始值與範圍`);
     });
 
     containerEl.querySelector('#aie-add-var')?.addEventListener('click', () => {
