@@ -486,6 +486,212 @@
   text-overflow: ellipsis;
 }
 
+/* ── 共用 Markdown 樣式（教學彈窗、AI 對話泡泡、隱藏思考小抄） ── */
+.md-h { margin: 10px 0 6px; font-weight: 700; line-height: 1.35; color: var(--text); }
+.md-h1 { font-size: 16px; }
+.md-h2 { font-size: 14.5px; }
+.md-h3, .md-h4 { font-size: 13.5px; }
+.md-hr { border: 0; border-top: 1px solid rgba(255, 255, 255, 0.12); margin: 10px 0; }
+.md-quote {
+  margin: 8px 0;
+  padding: 6px 10px;
+  border-left: 3px solid rgba(138, 180, 248, 0.65);
+  background: rgba(138, 180, 248, 0.08);
+  border-radius: 0 8px 8px 0;
+  font-size: 13px;
+  color: var(--text-dim, #d4d4d8);
+}
+.md-code-block {
+  margin: 8px 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(10, 10, 14, 0.85);
+  overflow: hidden;
+}
+.md-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11px;
+  color: var(--text-muted, #a1a1aa);
+}
+.md-copy-btn {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: transparent;
+  color: var(--text, #f4f4f5);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.md-code-block pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre;
+}
+.md-table-wrap { overflow-x: auto; margin: 8px 0; }
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.md-table th, .md-table td {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.md-table th { background: rgba(255, 255, 255, 0.06); font-weight: 600; }
+
+/* ── 互動狀態黑板引擎編輯器與教學彈窗 ── */
+.aie-var-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.aie-pill-label { font-size: 11px; color: var(--text-muted, #a1a1aa); }
+.aie-var-pill {
+  border: 1px solid rgba(138, 180, 248, 0.35);
+  background: rgba(138, 180, 248, 0.12);
+  color: #cfe0ff;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: monospace;
+  cursor: pointer;
+}
+.aie-var-pill.is-delta {
+  border-color: rgba(110, 231, 183, 0.35);
+  background: rgba(110, 231, 183, 0.1);
+  color: #a7f3d0;
+}
+.aie-editor-mount {
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.aie-head, .aie-vars-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.aie-toggles { display: flex; flex-wrap: wrap; gap: 12px; margin: 8px 0; }
+.aie-vars-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.aie-var-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+}
+.aie-var-row .input { height: 30px; font-size: 12px; padding: 0 7px; }
+.aie-inp-key { width: 92px; font-family: monospace; }
+.aie-inp-label { width: 88px; }
+.aie-inp-type { width: 76px; }
+.aie-inp-init { width: 72px; }
+.aie-inp-num { width: 60px; }
+.aie-secret-chk { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
+.aie-del-var { width: 28px; height: 28px; margin-left: auto; }
+.aie-preview-details { margin-top: 8px; }
+.aie-format-preview {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  margin: 6px 0;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.45);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.aie-guide-overlay { z-index: 6200; }
+.aie-guide-sheet { max-width: 720px; width: min(94vw, 720px); max-height: 88dvh; }
+.aie-guide-body { overflow-y: auto; }
+.aie-guide-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ── 主頁 AI 狀態條與隱藏思考小抄 ── */
+.aic-engine-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(12, 16, 24, 0.72);
+  font-size: 12px;
+}
+.aic-eng-items { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.aic-eng-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  white-space: nowrap;
+}
+.aic-eng-chip.is-secret { opacity: 0.75; border-style: dashed; }
+.aic-eng-lbl { color: var(--text-muted, #a1a1aa); font-size: 11px; }
+.aic-eng-meter {
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+.aic-eng-meter-fill { display: block; height: 100%; background: #8ab4f8; }
+.aic-eng-delta { font-size: 11px; font-weight: 700; }
+.aic-eng-delta.is-pos { color: #6ee7b7; }
+.aic-eng-delta.is-neg { color: #fda4af; }
+.aic-eng-ended {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+  font-weight: 600;
+  font-size: 11px;
+}
+.aic-eng-phase { font-size: 11px; color: #93c5fd; }
+.aic-eng-secret-btn {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: transparent;
+  color: var(--text, #f4f4f5);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ai-thought-box {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed rgba(138, 180, 248, 0.35);
+  background: rgba(138, 180, 248, 0.06);
+  font-size: 12px;
+  color: var(--text-dim, #d4d4d8);
+}
+.ai-msg-act-btn.is-active {
+  color: #93c5fd;
+  border-color: rgba(138, 180, 248, 0.45);
+}
+
 .aic-model-select option {
   background: #14141a;
   color: #f5f5f7;

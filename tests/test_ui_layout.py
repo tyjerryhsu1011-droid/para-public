@@ -1452,6 +1452,8 @@ def test_ai_exit_guard_and_session_persistence():
             include_wd_hints=True,
             system_prompt=None,
             model_override=None,
+            engine=None,
+            engine_state=None,
             stop_event=None,
         ):
             yield {"type": "status", "text": "煉丹生成中…"}
@@ -1576,7 +1578,8 @@ def test_ai_exit_guard_and_session_persistence():
         tune_sys = cdp.eval_js("return document.querySelector('#ait-prompt-ta')?.value || '';")
         assert "繁體中文正文" in tune_sys
         assert "女主角本人當下的三軸狀態" not in tune_sys
-        assert cdp.eval_js("return document.querySelectorAll('.ait-preset-chip').length;") == 0
+        assert cdp.eval_js("return Array.from(document.querySelectorAll('.ait-preset-btn')).map(b => b.innerText);") == ["提示詞高手"]
+        assert cdp.eval_js("return document.querySelectorAll('[data-del-preset]').length;") == 0
 
         # 建立新預設 → 自動選中並顯示「已儲存」與「儲存更新」按鈕
         cdp.eval_js(
@@ -1601,7 +1604,7 @@ def test_ai_exit_guard_and_session_persistence():
             };
             """
         )
-        assert st_created == {"cnt": 1, "status": "已儲存", "updVisible": True, "nameVal": "我的控制組A"}
+        assert st_created == {"cnt": 2, "status": "已儲存", "updVisible": True, "nameVal": "我的控制組A"}
 
         # 直接修改名稱與內容 → 狀態切換為「未儲存」，按「儲存更新」原地覆寫不重複新建
         cdp.eval_js(
@@ -1621,12 +1624,12 @@ def test_ai_exit_guard_and_session_persistence():
             """
             return {
               cnt: document.querySelectorAll('.ait-preset-chip').length,
-              chipText: document.querySelector('.ait-preset-btn')?.innerText || '',
+              chipText: document.querySelector('.ait-preset-chip.active .ait-preset-btn')?.innerText || '',
               status: document.querySelector('#ait-status-pill')?.innerText || '',
             };
             """
         )
-        assert st_updated == {"cnt": 1, "chipText": "我的控制組A2", "status": "已儲存"}
+        assert st_updated == {"cnt": 2, "chipText": "我的控制組A2", "status": "已儲存"}
 
         # 套用至本次對話後重新開啟微調視窗，應自動對焦對應預設組方便續編
         cdp.eval_js("document.querySelector('#ait-apply-session')?.click();")
@@ -1649,7 +1652,7 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.15)
         cdp.eval_js("document.querySelector('#cf-ok')?.click();")
         time.sleep(0.3)
-        assert cdp.eval_js("return document.querySelectorAll('.ait-preset-chip').length;") == 0
+        assert cdp.eval_js("return Array.from(document.querySelectorAll('.ait-preset-btn')).map(b => b.innerText);") == ["提示詞高手"]
         cdp.eval_js("document.querySelector('#ait-close')?.click();")
         time.sleep(0.2)
 

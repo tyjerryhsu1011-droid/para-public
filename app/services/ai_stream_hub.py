@@ -19,6 +19,8 @@ class StreamJob:
     updated_at: float = field(default_factory=time.time)
     status: str = "running"  # 'running' | 'done' | 'error' | 'cancelled'
     text: str = ""
+    thought: str = ""
+    engine_state: dict[str, Any] | None = None
     status_text: str = ""
     notice: str = ""
     error: str = ""
@@ -32,6 +34,8 @@ class StreamJob:
             "kind": self.kind,
             "status": self.status,
             "text": self.text,
+            "thought": self.thought,
+            "engine_state": self.engine_state,
             "status_text": self.status_text,
             "notice": self.notice,
             "error": self.error,
@@ -102,6 +106,12 @@ class AIStreamHub:
                             job.text = str(ev.get("text") or "")
                             if ev.get("notice"):
                                 job.notice = str(ev["notice"])
+                        elif etype == "thought":
+                            job.thought = str(ev.get("text") or "")
+                        elif etype == "state":
+                            st = ev.get("state")
+                            if isinstance(st, dict):
+                                job.engine_state = st
                         elif etype == "error":
                             job.status = "error"
                             job.error = str(ev.get("detail") or "AI 執行失敗")
@@ -209,6 +219,10 @@ class AIStreamHub:
 
         with self._lock:
             if include_snapshot:
+                if job.thought:
+                    initial_events.append({"type": "thought", "text": job.thought})
+                if job.engine_state is not None:
+                    initial_events.append({"type": "state", "state": job.engine_state})
                 if job.text:
                     initial_events.append({"type": "replace", "text": job.text, **({"notice": job.notice} if job.notice else {})})
                 if job.status == "running" and job.status_text:

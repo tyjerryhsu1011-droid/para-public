@@ -285,6 +285,8 @@ class AIStoryAlchemyStreamBody(BaseModel):
     include_wd_hints: bool = True
     system_prompt: str | None = None
     model: str | None = None
+    engine: dict[str, Any] | None = None
+    engine_state: dict[str, Any] | None = None
 
 
 class AIPolishStreamBody(BaseModel):
@@ -322,6 +324,7 @@ class PromptPresetBody(BaseModel):
     role: str = ""
     focus: str = ""
     prompt: str = ""
+    engine: dict[str, Any] | None = None
 
 
 # ── WD-Eva02 Pure-Code Feature Rules ──

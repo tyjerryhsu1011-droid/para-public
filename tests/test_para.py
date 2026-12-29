@@ -2840,10 +2840,10 @@ def test_heat_collections_wd_analyze_and_prompt_presets(tmp_path: Path):
     assert client.get("/api/tags/collections").json()["collections"] == []
     assert list(cfg.covers_dir.glob(f"{col['id']}_*.webp")) == []
 
-    # 4. 前置提示詞預設組 CRUD（預設無預填內建模板 + 保留 builtin_ 命名保護 + 自訂增刪）
+    # 4. 前置提示詞預設組 CRUD（僅留唯一內建工具「提示詞高手」+ 保留 builtin_ 命名保護 + 自訂增刪）
     r_pre0 = client.get("/api/ai/presets")
     assert r_pre0.status_code == 200
-    assert r_pre0.json()["presets"] == []
+    assert [p["id"] for p in r_pre0.json()["presets"]] == ["builtin_prompt_master"]
 
     r_pre_add = client.post(
         "/api/ai/presets",
@@ -2868,7 +2868,7 @@ def test_heat_collections_wd_analyze_and_prompt_presets(tmp_path: Path):
     assert r_pre_upd.json()["preset"]["id"] == created_pre["id"]
     assert r_pre_upd.json()["preset"]["name"] == "自訂評論家v2"
     assert r_pre_upd.json()["preset"]["prompt"] == "只輸出三點構圖分析"
-    assert len(r_pre_upd.json()["presets"]) == 1
+    assert [p["id"] for p in r_pre_upd.json()["presets"]] == ["builtin_prompt_master", created_pre["id"]]
 
     # 不可刪除保留 builtin_ 命名空間
     assert client.delete("/api/ai/presets/builtin_reserved").status_code == 400

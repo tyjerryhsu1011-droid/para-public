@@ -106,6 +106,7 @@ def post_ai_preset(body: PromptPresetBody, request: Request):
                 "role": body.role,
                 "focus": body.focus,
                 "prompt": body.prompt,
+                "engine": body.engine,
             },
         )
         return {"ok": True, "preset": preset, "presets": list_prompt_presets(get_config(request))}
@@ -402,6 +403,8 @@ async def post_ai_story_alchemy_stream(body: AIStoryAlchemyStreamBody, request: 
             include_wd_hints=bool(body.include_wd_hints),
             system_prompt=body.system_prompt,
             model_override=body.model,
+            engine=body.engine,
+            engine_state=body.engine_state,
             stop_event=stop_ev,
         ),
     )

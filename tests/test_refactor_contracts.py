@@ -723,10 +723,11 @@ def test_minimal_pipeline_prompts_and_no_builtin_presets_contract(tmp_path: Path
         "強忍到潰堤",
     )
     try:
-        assert DEFAULT_PROMPT_PRESETS == []
+        assert [p["id"] for p in DEFAULT_PROMPT_PRESETS] == ["builtin_prompt_master"]
         r_pre = client.get("/api/ai/presets")
         assert r_pre.status_code == 200
-        assert r_pre.json()["presets"] == []
+        assert [p["id"] for p in r_pre.json()["presets"]] == ["builtin_prompt_master"]
+        assert r_pre.json()["presets"][0]["engine"]["enabled"] is False
 
         r_pm = client.get("/api/ai/prompts")
         assert r_pm.status_code == 200
@@ -779,7 +780,7 @@ def test_minimal_pipeline_prompts_and_no_builtin_presets_contract(tmp_path: Path
         )
         r_filtered = client.get("/api/ai/presets")
         assert r_filtered.status_code == 200
-        assert [p["id"] for p in r_filtered.json()["presets"]] == ["preset_user1"]
+        assert [p["id"] for p in r_filtered.json()["presets"]] == ["builtin_prompt_master", "preset_user1"]
 
         # DELETE /api/ai/stream-jobs 可依 kind / scope_key 精準清除，避免清空後重開復活舊輸出
         hub = env["app"].state.ai_tagger.stream_hub

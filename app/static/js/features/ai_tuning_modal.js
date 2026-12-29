@@ -6,6 +6,9 @@ import { closeSubmodal as defaultCloseSubmodal, confirmDanger, openSubmodal } fr
 import { ICONS } from '../ui/icons.js';
 import { toast as defaultToast } from '../ui/toast.js';
 import { shortModelLabel } from './alchemy_tray.js';
+import { createEmptyEngineConfig, normalizeEngineConfig } from './ai_engine/engine_core.js';
+import { createEngineEditor } from './ai_engine/engine_editor.js';
+import { openEngineGuideModal } from './ai_engine/engine_guide_modal.js';
 
 const FEW_SHOT_KEY = 'writing_few_shot';
 
@@ -59,6 +62,8 @@ export async function openAiTuningModal({
   let fewShotRaw = '';
 
   const initPrompt = normalizeText(sess?.storySystemPrompt ?? '');
+  let curEngine = normalizeEngineConfig(sess?.engineConfig || createEmptyEngineConfig());
+  let engineEditor = null;
 
   openOv(`
     <div class="sheet aic-tune-sheet">
@@ -97,7 +102,9 @@ export async function openAiTuningModal({
               <input id="ait-focus" class="input ait-input" type="text" maxlength="200" placeholder="聚焦重點（選填）">
             </label>
           </div>
+          <div id="aie-var-pills" class="aie-var-pills hidden"></div>
           <textarea id="ait-prompt-ta" class="textarea ait-prompt-ta" rows="8" maxlength="4500" placeholder="系統前置提示詞">${escapeHtml(initPrompt)}</textarea>
+          <div id="aie-editor-mount" class="aie-editor-mount"></div>
           <div class="ait-save-preset-row">
             <input id="ait-preset-name" class="input ait-input ait-preset-name" type="text" maxlength="40" placeholder="預設名稱">
             <div class="ait-save-preset-btns">
@@ -146,11 +153,14 @@ export async function openAiTuningModal({
   function isActivePresetDirty() {
     const cur = getActivePreset();
     if (!cur) return false;
+    const savedEng = JSON.stringify(normalizeEngineConfig(cur.engine || createEmptyEngineConfig()));
+    const nowEng = JSON.stringify(normalizeEngineConfig(curEngine));
     return (
       normalizeText(presetNameEl?.value) !== normalizeText(cur.name)
       || normalizeText(roleEl?.value) !== normalizeText(cur.role)
       || normalizeText(focusEl?.value) !== normalizeText(cur.focus)
       || normalizeText(promptEl?.value) !== normalizeText(cur.prompt)
+      || nowEng !== savedEng
     );
   }
 
@@ -207,12 +217,44 @@ export async function openAiTuningModal({
     if (focusEl) focusEl.value = f;
     if (promptEl) promptEl.value = rawPrompt;
     if (presetNameEl) presetNameEl.value = isBuiltinPreset(hit) ? '' : String(hit.name || hit.label || '');
+    curEngine = normalizeEngineConfig(hit.engine || createEmptyEngineConfig());
+    engineEditor?.setValue(curEngine);
     // 僅在提示詞確實以結構化前綴開頭時同步基準，避免編輯角色／聚焦時重複拼接
     const syn = synthesizePrompt(r, f);
     lastSynthesized = (syn && rawPrompt.startsWith(syn)) ? syn : '';
     renderPresets();
     syncEditStateUI();
   }
+
+  engineEditor = createEngineEditor({
+    containerEl: q('#aie-editor-mount'),
+    pillsContainerEl: q('#aie-var-pills'),
+    promptTextareaEl: promptEl,
+    initialEngine: curEngine,
+    icons: ico,
+    toast: notify,
+    onChange: (nextEng) => {
+      curEngine = nextEng;
+      syncEditStateUI();
+    },
+    onOpenGuide: () => openEngineGuideModal({
+      engineCfg: curEngine,
+      icons: ico,
+      toast: notify,
+      onInsertSkeleton: (tpl) => {
+        if (promptEl) promptEl.value = tpl.prompt;
+        curEngine = normalizeEngineConfig(tpl.engine);
+        engineEditor?.setValue(curEngine);
+        syncEditStateUI();
+      },
+      onLoadDemo: (tpl) => {
+        if (promptEl) promptEl.value = tpl.prompt;
+        curEngine = normalizeEngineConfig(tpl.engine);
+        engineEditor?.setValue(curEngine);
+        syncEditStateUI();
+      },
+    }),
+  });
 
   q('#ait-close')?.addEventListener('click', () => closeOv());
 
@@ -358,7 +400,7 @@ export async function openAiTuningModal({
     savingPreset = true;
     syncEditStateUI();
     try {
-      const payload = { name, role, focus, prompt };
+      const payload = { name, role, focus, prompt, engine: normalizeEngineConfig(curEngine) };
       if (overwrite && cur?.id) payload.id = cur.id;
       const res = await api.saveAiPreset(payload);
       const saved = res?.preset || {
@@ -367,6 +409,7 @@ export async function openAiTuningModal({
         role,
         focus,
         prompt,
+        engine: payload.engine,
         builtin: false,
       };
       if (Array.isArray(res?.presets)) {
@@ -378,7 +421,7 @@ export async function openAiTuningModal({
       const matched = presets.find((p) => String(p.id) === String(saved.id)) || saved;
       loadPresetIntoEditor(matched);
       if (wasSessionSynced) {
-        onApplyPrompt(matched.prompt);
+        onApplyPrompt(matched.prompt, normalizeEngineConfig(matched.engine || curEngine));
         notify(`已更新「${matched.name}」（已同步此次對話）`);
       } else {
         notify(overwrite ? `已更新預設「${matched.name}」` : `已儲存預設「${matched.name}」`);
@@ -405,7 +448,7 @@ export async function openAiTuningModal({
 
   q('#ait-apply-session')?.addEventListener('click', () => {
     const val = normalizeText(promptEl?.value);
-    onApplyPrompt?.(val);
+    onApplyPrompt?.(val, normalizeEngineConfig(curEngine));
     notify('已套用至對話');
     closeOv();
   });

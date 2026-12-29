@@ -176,8 +176,9 @@ class AIClassifierService:
         }
 
     def get_status(self, include_health: bool = False) -> dict[str, Any]:
-        counts = self.get_counts()
+        # 先快照執行狀態再查 DB，避免作業恰於查詢間隙結束導致狀態與計數不一致（TOCTOU）
         snap = self.runtime.snapshot_state()
+        counts = self.get_counts()
         snap.update(counts)
         snap["auto_enabled"] = self.auto_enabled
         snap["auto_threshold"] = self.auto_threshold

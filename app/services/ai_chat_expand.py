@@ -20,6 +20,13 @@ from app.infra.media_codec import (
 )
 from app.media import MediaService
 from app.services.ai_classifier import AIClassifierService
+from app.services.ai_game_engine import (
+    TaggedStreamParser,
+    apply_state_patch,
+    normalize_engine_config,
+    normalize_engine_state,
+    render_prompt_with_engine,
+)
 from app.services.ai_prompts import (
     SYSTEM_CHAT_PROMPT,
     build_expand_messages,
@@ -538,12 +545,17 @@ class AIChatAndExpandService:
         include_wd_hints: bool = True,
         system_prompt: str | None = None,
         model_override: str | None = None,
+        engine: dict[str, Any] | None = None,
+        engine_state: dict[str, Any] | None = None,
         stop_event: threading.Event | None = None,
     ) -> Iterator[dict[str, Any]]:
-        """詞條注入劇情煉丹：活用人工定稿標籤規則 + Few-Shot 範文 + 專精寫手多輪串流生成。"""
+        """詞條注入劇情煉丹：支援選配互動狀態黑板引擎、人工定稿標籤規則、Few-Shot 範文多輪串流生成。"""
         active_model, text_only_writer = self._resolve_writer_model(model_override)
         selected_tags = self._load_tags_by_ids(tag_ids or [])
         injected_tags_block = format_injected_tag_features(selected_tags)
+        engine_cfg = normalize_engine_config(engine)
+        engine_active = bool(engine_cfg and engine_cfg.get("enabled"))
+        cur_engine_state = normalize_engine_state(engine_cfg, engine_state) if (engine_active and engine_cfg) else None
 
         clean_msgs: list[dict[str, Any]] = []
         for m in (messages or [])[-16:]:
@@ -621,6 +633,8 @@ class AIChatAndExpandService:
             # 將選中詞條規則直接掛在系統指令底部，確保多輪續寫或中途增減詞條時全程零偏移
             sys_parts = [p for p in (base_sys, injected_tags_block) if p]
             final_sys = "\n\n".join(sys_parts)
+            if engine_active and engine_cfg and cur_engine_state is not None:
+                final_sys = render_prompt_with_engine(final_sys, engine_cfg, cur_engine_state)
 
             visual_parts: list[str] = []
             if is_grid:
@@ -684,11 +698,62 @@ class AIChatAndExpandService:
 
             short_writer = active_model.split("/")[-1]
             tag_note = f"（已注入 {len(selected_tags)} 條特徵）" if selected_tags else ""
-            yield from self._stream_ollama(
+            raw_stream = self._stream_ollama(
                 payload,
                 stop_event,
                 status_text=f"寫手 {short_writer} 劇情煉丹中{tag_note}…",
             )
+            if not (engine_active and engine_cfg and cur_engine_state is not None):
+                yield from raw_stream
+                return
+
+            # 先送出開局／當前已正規化之狀態（確保首輪隨機骰值立即可見）
+            yield {"type": "state", "state": cur_engine_state}
+            parser = TaggedStreamParser()
+            state_updated = False
+
+            def _translate(events: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+                nonlocal cur_engine_state, state_updated
+                for parsed_ev in events:
+                    ptype = parsed_ev.get("type")
+                    if ptype == "state_json":
+                        cur_engine_state = apply_state_patch(engine_cfg, cur_engine_state, parsed_ev.get("patch"))
+                        state_updated = True
+                        yield {"type": "state", "state": cur_engine_state}
+                    else:
+                        yield parsed_ev
+
+            for ev in raw_stream:
+                etype = ev.get("type")
+                if etype == "delta":
+                    yield from _translate(parser.feed(str(ev.get("text") or "")))
+                elif etype == "replace":
+                    # 觸發復讀煞車修剪時重新解析完整文字，確保只顯示正式台詞且不遺失狀態更新
+                    rep_parser = TaggedStreamParser()
+                    rep_events = rep_parser.feed(str(ev.get("text") or "")) + rep_parser.finalize()
+                    rep_reply_parts: list[str] = []
+                    for r_ev in rep_events:
+                        rt = r_ev.get("type")
+                        if rt == "delta":
+                            rep_reply_parts.append(str(r_ev.get("text") or ""))
+                        elif rt == "state_json":
+                            cur_engine_state = apply_state_patch(engine_cfg, cur_engine_state, r_ev.get("patch"))
+                            state_updated = True
+                            yield {"type": "state", "state": cur_engine_state}
+                        elif rt == "thought":
+                            yield r_ev
+                    rep_ev: dict[str, Any] = {"type": "replace", "text": "".join(rep_reply_parts)}
+                    if ev.get("notice"):
+                        rep_ev["notice"] = ev["notice"]
+                    yield rep_ev
+                elif etype == "done":
+                    yield from _translate(parser.finalize())
+                    if not state_updated:
+                        cur_engine_state = {**cur_engine_state, "deltas": {}, "turn": int(cur_engine_state.get("turn") or 0) + 1}
+                        yield {"type": "state", "state": cur_engine_state}
+                    yield ev
+                else:
+                    yield ev
 
     def stream_polish_text(
         self,
