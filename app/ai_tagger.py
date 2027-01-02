@@ -72,6 +72,11 @@ class AITaggerService:
         snap = self.runtime.snapshot_state()
         out: dict[str, Any] = {
             **snap,
+            "provider": self.runtime.provider,
+            "openai_base_url": self.runtime.openai_base_url,
+            "openai_model": self.runtime.openai_model_name,
+            "openai_vision": self.runtime.openai_vision_enabled,
+            "openai_api_key_configured": self.runtime.openai_api_key_configured,
             "model": self.model_name,
             "expand_model": self.expand_model_name,
             "installed_models": self.runtime.list_installed_models(vision_only=True),

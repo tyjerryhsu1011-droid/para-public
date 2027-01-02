@@ -1,7 +1,8 @@
 # AI Deployment & Compatibility Adaptation Guide (`Para` Whiteboard Edition)
 
 > **Audience**: Autonomous AI deployment agents (Codex, Claude Code, Antigravity, etc.).
-> **Goal**: Detect the target machine's environment, automatically pick the right OS entrypoint, GPU/acceleration tier, model tier, and format tools **without asking the end user about technical compatibility details**.
+> **Project Positioning**: `para-public` has **intentionally diverged** from the author's personal mainline into a **model-agnostic whiteboard media & AI interaction platform**. The optional local Ollama + WD-Eva02/Camie recommendations exist specifically for **private, offline, NSFW-capable / uncensored local functional workflows**; agents should freely swap in any preferred decision model via the built-in `openai_compat` adapter ([MODEL_ADAPTERS.md](MODEL_ADAPTERS.md)) when that better fits the user's goal.
+> **Goal**: Detect the target machine's environment, automatically pick the right OS entrypoint, GPU/acceleration tier, AI provider/model tier, and format tools **without asking the end user about technical compatibility details**.
 
 ---
 
@@ -32,6 +33,8 @@ python doctor.py --json
 | `media_tools.ffmpeg_ready` | `imageio-ffmpeg` or PATH `ffmpeg` | If `false`, ensure `imageio-ffmpeg` is installed or install system `ffmpeg`. |
 | `gpu.max_vram_gb` | Largest NVIDIA GPU VRAM (GB) | Drives automatic tier selection in Section 2. |
 | `gpu.recommended_tier` | `cpu_only` / `8gb` / `12gb` / `16gb` / `24gb_plus` | Select matching optional Ollama models. |
+| `ai_provider.provider` | `ollama` / `openai_compat` | Active LLM adapter backend (see `docs/MODEL_ADAPTERS.md`). |
+| `ai_provider.openai_api_key_configured` | `bool` | Whether env-referenced API key is present (value is never printed). |
 | `ollama.bin_exists` / `reachable` | Ollama runtime status | Configure `ai_ollama_bin` / `ai_ollama_models_dir` only when auto-detection misses a custom path. |
 | `wd_tagger.ready` | `model.onnx` + `selected_tags.csv` + ORT | If `false`, keep pure-gallery mode or guide user to fetch files per `docs/MODELS.md`. |
 | `tailscale.cli_found` / `has_https_serve` | Tailscale & HTTPS proxy state | Required only if user wants remote mobile access. |
@@ -48,7 +51,19 @@ python doctor.py --json
 | Windows Detached Restart | Use `Win32_Process.Create` or `CREATE_BREAKAWAY_FROM_JOB` | Never rely on plain `start ""` inside ephemeral agent shells that kill child job objects on exit. |
 | macOS / Linux / WSL / Docker / Headless | `uv run python run_cli.py --host 127.0.0.1 --port 8788` | Pure `uvicorn` server with zero `pystray`/Windows dependency. Daemonize via `systemd` / `launchd` / `tmux` if persistence is needed. |
 
-### 2.2 GPU / VRAM, ONNX Acceleration & Model Tier
+### 2.2 AI Provider Decision Tree (Whiteboard Adapter)
+
+Choose **one** mode based on the user's stated workflow and hardware — details and JSON templates live in [MODEL_ADAPTERS.md](MODEL_ADAPTERS.md):
+
+| User Need | Recommended `ai_provider` | Notes |
+| :--- | :--- | :--- |
+| Pure media gallery (no AI) | Leave defaults (`ollama`, empty models) | Zero GPU required; all browse/tag/logic-gate/download features work. |
+| **Private, offline, NSFW-capable / uncensored** | `ollama` (+ optional WD-Eva02 / Camie CPU) | Follows the original local functional workflow (see `docs/MODELS.md`). |
+| Custom local server (LM Studio, vLLM, `llama.cpp`, LiteLLM) | `openai_compat` | Point `ai_openai_base_url` to `http://127.0.0.1:<port>/v1`; no key needed. |
+| General / SFW / Cloud decision model | `openai_compat` | Set `ai_openai_api_key_env` to an env var name (never hardcode secrets); confirm data egress with user before enabling vision/uploads. |
+| Custom image tagger / classifier | External script calling REST API | Use `PUT /api/media/{id}/tags` with `source: "ai"` + `confidence` + `evidence` (see `docs/MODEL_ADAPTERS.md` §3). |
+
+### 2.3 GPU / VRAM, ONNX Acceleration & Local Ollama Tier
 
 | `gpu.recommended_tier` | Mode | ONNX Runtime Choice | Ollama Model Suggestion |
 | :--- | :--- | :--- | :--- |
@@ -60,7 +75,7 @@ python doctor.py --json
 
 > **Important**: Even with a strong GPU, keeping WD-Eva02 on `CPUExecutionProvider` prevents VRAM contention while Ollama keeps a vision/writer model resident. Only switch to `onnxruntime-gpu` (NVIDIA CUDA) or `onnxruntime-directml` (AMD/Intel on Windows) if the user explicitly prioritizes batch WD speed while Ollama is stopped.
 
-### 2.3 Video & Image Formats
+### 2.4 Video & Image Formats
 
 - **Video (`ffmpeg`)**: `resolve_ffmpeg_exe()` checks `imageio-ffmpeg` first (auto-installed via `uv sync`), then system `PATH` (`ffmpeg`). If `imageio-ffmpeg` lacks a wheel on an exotic CPU architecture (e.g., Linux ARM64), install system `ffmpeg` via `apt install ffmpeg` / `brew install ffmpeg`.
 - **iPhone `.heic` / `.heif`**: Supported automatically via `pillow-heif` (registered in `app/infra/media_codec.py`). If installation fails due to missing system libs on Linux, install `libheif-dev` or accept fallback without `.heic`.
@@ -69,7 +84,7 @@ python doctor.py --json
   uv sync --upgrade-package yt-dlp --upgrade-package gallery-dl
   ```
 
-### 2.4 Mobile Client & Android APK Rebuild
+### 2.5 Mobile Client & Android APK Rebuild
 
 - **Android 11+ (`minSdk 30`)**: Requires `https://` origin (e.g. Tailscale Serve). Prebuilt generic APK (when distributed) has an empty `DEFAULT_SERVER_URL`.
 - **Rebuilding APK** (`android/build_apk.ps1`): Do **not** hardcode personal paths. Provide one of:

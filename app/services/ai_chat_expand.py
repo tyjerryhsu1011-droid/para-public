@@ -27,7 +27,12 @@ from app.services.ai_prompts import (
     format_injected_tag_features,
     resolve_prompt,
 )
-from app.services.ai_runtime import OllamaRuntime, RepetitionLoopGuard, apply_anti_repeat_options
+from app.services.ai_runtime import (
+    OllamaRuntime,
+    RepetitionLoopGuard,
+    apply_anti_repeat_options,
+    convert_messages_to_openai,
+)
 from app.services.wd_tagger import WDTaggerService, format_wd_hint_block
 
 
@@ -55,6 +60,10 @@ class AIChatAndExpandService:
 
     def _resolve_writer_model(self, model_override: str | None = None) -> tuple[str, bool]:
         """解析目前應使用的模型，並回傳 (active_model, text_only_writer)。"""
+        if self.runtime.provider == "openai_compat":
+            cand = (model_override or "").strip()
+            active = cand or self.runtime.openai_model_name
+            return active, not self.runtime.openai_vision_enabled
         cand = (model_override or "").strip()
         if cand and (cand == self.runtime.model_name or self.runtime.is_model_installed(cand)):
             active = cand
@@ -149,6 +158,96 @@ class AIChatAndExpandService:
                 last_finished_at=time.time(),
             )
 
+    def _stream_openai_compat(
+        self,
+        payload: dict[str, Any],
+        stop_event: threading.Event | None,
+        *,
+        status_text: str = "模型處理中…",
+    ) -> Iterator[dict[str, Any]]:
+        self.runtime.ensure_ready()
+        base_url = self.runtime.openai_base_url
+        headers = self.runtime.openai_headers()
+
+        for attempt in range(2):
+            cur_payload = apply_anti_repeat_options(payload, strong=(attempt > 0))
+            opts = cur_payload.get("options") or {}
+            req_body: dict[str, Any] = {
+                "model": str(cur_payload.get("model") or self.runtime.openai_model_name).strip(),
+                "messages": convert_messages_to_openai(
+                    list(cur_payload.get("messages") or []),
+                    allow_images=self.runtime.openai_vision_enabled,
+                ),
+                "stream": True,
+            }
+            if opts.get("temperature") is not None:
+                req_body["temperature"] = float(opts["temperature"])
+            if opts.get("num_predict") is not None:
+                req_body["max_tokens"] = int(opts["num_predict"])
+            if opts.get("top_p") is not None:
+                req_body["top_p"] = float(opts["top_p"])
+            if opts.get("presence_penalty") is not None:
+                req_body["presence_penalty"] = float(opts["presence_penalty"])
+
+            yield {"type": "status", "text": status_text if attempt == 0 else "偵測到開頭復讀，自動重試中…"}
+            if attempt > 0:
+                yield {"type": "replace", "text": ""}
+
+            guard = RepetitionLoopGuard()
+            aborted_loop = False
+            client = httpx.Client(timeout=httpx.Timeout(360.0, connect=10.0))
+            self.runtime.register_active_stream(client)
+            try:
+                with client.stream("POST", f"{base_url}/chat/completions", headers=headers, json=req_body) as resp:
+                    if resp.status_code != 200:
+                        body = resp.read().decode("utf-8", errors="replace")[:300]
+                        raise RuntimeError(f"OpenAI-compatible 回應錯誤 ({resp.status_code})：{body}")
+                    for raw_line in resp.iter_lines():
+                        if stop_event and stop_event.is_set():
+                            return
+                        if self.runtime.cancel_event.is_set():
+                            return
+                        line = (raw_line or "").strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            obj = json.loads(data_str)
+                        except Exception:
+                            continue
+                        if obj.get("error"):
+                            err = obj["error"]
+                            msg = err.get("message") if isinstance(err, dict) else str(err)
+                            raise RuntimeError(str(msg)[:260])
+                        choices = obj.get("choices") or []
+                        if not choices or not isinstance(choices[0], dict):
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        chunk = str(delta.get("content") or "")
+                        if chunk:
+                            if guard.feed(chunk):
+                                aborted_loop = True
+                                break
+                            yield {"type": "delta", "text": chunk}
+                        if choices[0].get("finish_reason") is not None:
+                            break
+            finally:
+                self.runtime.unregister_active_stream(client)
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+            if aborted_loop:
+                clean = guard.clean_text()
+                if attempt == 0 and len(clean) < 24 and not (stop_event and stop_event.is_set()):
+                    continue
+                yield {"type": "replace", "text": clean, "notice": "偵測到模型連續復讀，已自動煞車並修剪尾段"}
+            yield {"type": "done"}
+            return
+
     def _stream_ollama(
         self,
         payload: dict[str, Any],
@@ -156,8 +255,11 @@ class AIChatAndExpandService:
         *,
         status_text: str = "模型處理中…",
     ) -> Iterator[dict[str, Any]]:
+        if self.runtime.chat_fn is None and self.runtime.provider == "openai_compat":
+            yield from self._stream_openai_compat(payload, stop_event, status_text=status_text)
+            return
         if self.runtime.chat_fn is None and not str(payload.get("model") or "").strip():
-            raise RuntimeError("尚未設定 AI 模型，請先安裝 Ollama 並於「AI 中心」選擇模型")
+            raise RuntimeError("尚未設定 AI 模型，請先於「AI 中心」選擇模型或設定 OpenAI-compatible 端點")
         for attempt in range(2):
             cur_payload = apply_anti_repeat_options(payload, strong=(attempt > 0))
             guard = RepetitionLoopGuard()

@@ -109,9 +109,14 @@ def test_safe_zero_defaults():
     assert DEFAULT_CONFIG["local_self_ips"] == ["127.0.0.1", "::1"]
     assert DEFAULT_CONFIG["media_root"] == "./library"
     assert DEFAULT_CONFIG["ai_enabled"] is False
+    assert DEFAULT_CONFIG["ai_provider"] == "ollama"
     assert DEFAULT_CONFIG["ai_auto_start_ollama"] is False
     assert DEFAULT_CONFIG["ai_model"] == ""
     assert DEFAULT_CONFIG["ai_expand_model"] == ""
+    assert DEFAULT_CONFIG["ai_openai_base_url"] == ""
+    assert DEFAULT_CONFIG["ai_openai_api_key_env"] == ""
+    assert DEFAULT_CONFIG["ai_openai_model"] == ""
+    assert DEFAULT_CONFIG["ai_openai_vision"] is False
     assert DEFAULT_CONFIG["ai_ollama_bin"] == ""
     assert DEFAULT_CONFIG["ai_ollama_models_dir"] == ""
     assert DEFAULT_CONFIG["ai_wd_model_dir"] == "./models/wd-eva02-large-tagger-v3"
@@ -190,6 +195,16 @@ def test_whiteboard_cold_start_and_editable_settings(tmp_path: Path):
         json={"ai_ollama_bin": "/tmp/fake"},
         headers=ph_headers,
     ).status_code == 403
+    assert phone.patch(
+        "/api/settings",
+        json={"ai_provider": "openai_compat"},
+        headers=ph_headers,
+    ).status_code == 403
+    assert phone.patch(
+        "/api/settings",
+        json={"ai_openai_api_key_env": "OPENAI_API_KEY"},
+        headers=ph_headers,
+    ).status_code == 403
     db.close()
 
 
@@ -197,7 +212,7 @@ def test_doctor_json_report():
     import doctor
 
     report = doctor.run_doctor()
-    for key in ("os", "python", "paths", "packages", "network", "media_tools", "gpu", "ollama", "wd_tagger", "tailscale"):
+    for key in ("os", "python", "paths", "packages", "network", "media_tools", "gpu", "ai_provider", "ollama", "wd_tagger", "tailscale"):
         assert key in report
     assert "recommended_tier" in report["gpu"]
     assert "entry_recommendation" in report["os"]

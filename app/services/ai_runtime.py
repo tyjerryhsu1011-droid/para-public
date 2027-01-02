@@ -186,6 +186,57 @@ def is_local_ollama_url(url: str) -> bool:
         return False
 
 
+def normalize_ai_provider(raw: str | None) -> str:
+    val = str(raw or "").strip().lower()
+    if val in ("openai_compat", "openai-compatible", "openai"):
+        return "openai_compat"
+    return "ollama"
+
+
+def resolve_openai_base_url(configured: str | None) -> str:
+    return str(configured or "").strip().rstrip("/")
+
+
+def resolve_openai_api_key(config: ConfigManager) -> str:
+    """優先從 ai_openai_api_key_env 指定的環境變數讀取金鑰，避免金鑰硬編碼進 config.json。"""
+    env_name = str(config.get("ai_openai_api_key_env", "") or "").strip()
+    if env_name:
+        val = str(os.environ.get(env_name) or "").strip()
+        if val:
+            return val
+    return str(config.get("ai_openai_api_key", "") or "").strip()
+
+
+def convert_messages_to_openai(
+    messages: list[dict[str, Any]],
+    *,
+    allow_images: bool = True,
+) -> list[dict[str, Any]]:
+    """將 Ollama 訊息格式轉為標準 OpenAI chat/completions 格式（相容純文字與 data URI 圖片）。"""
+    out: list[dict[str, Any]] = []
+    for msg in messages or []:
+        role = str(msg.get("role") or "user").strip().lower()
+        content = str(msg.get("content") or "")
+        images = msg.get("images") if allow_images else None
+        if isinstance(images, list) and images:
+            parts: list[dict[str, Any]] = []
+            if content:
+                parts.append({"type": "text", "text": content})
+            for b64 in images:
+                raw_b64 = str(b64 or "").strip()
+                if not raw_b64:
+                    continue
+                if raw_b64.startswith("data:image/"):
+                    url = raw_b64
+                else:
+                    url = f"data:image/jpeg;base64,{raw_b64}"
+                parts.append({"type": "image_url", "image_url": {"url": url}})
+            out.append({"role": role, "content": parts})
+        else:
+            out.append({"role": role, "content": content})
+    return out
+
+
 class OllamaRuntime:
     """管理本機 Ollama 行程、記憶體環形日誌（平時 0 寫盤保護 SSD）、共享連線池與 GPU 執行鎖。"""
 
@@ -222,15 +273,46 @@ class OllamaRuntime:
         }
 
     @property
+    def provider(self) -> str:
+        return normalize_ai_provider(str(self.config.get("ai_provider", "ollama") or "ollama"))
+
+    @property
+    def openai_base_url(self) -> str:
+        return resolve_openai_base_url(str(self.config.get("ai_openai_base_url", "") or ""))
+
+    @property
+    def openai_model_name(self) -> str:
+        return str(self.config.get("ai_openai_model", "") or "").strip()
+
+    @property
+    def openai_vision_enabled(self) -> bool:
+        return bool(self.config.get("ai_openai_vision", False))
+
+    @property
+    def openai_api_key_configured(self) -> bool:
+        return bool(resolve_openai_api_key(self.config))
+
+    def openai_headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        key = resolve_openai_api_key(self.config)
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
+        return headers
+
+    @property
     def ollama_url(self) -> str:
         return str(self.config.get("ai_ollama_url", "http://127.0.0.1:11434")).rstrip("/")
 
     @property
     def model_name(self) -> str:
+        if self.provider == "openai_compat":
+            return self.openai_model_name
         return str(self.config.get("ai_model", "") or "").strip()
 
     @property
     def expand_model_name(self) -> str:
+        if self.provider == "openai_compat":
+            return self.openai_model_name
         return str(self.config.get("ai_expand_model", "") or "").strip()
 
     def set_state(self, **patch: Any) -> None:
@@ -332,6 +414,13 @@ class OllamaRuntime:
 
     def list_installed_models(self, vision_only: bool = False) -> list[str]:
         """免喚醒 Ollama，直接讀取 manifests 與 manifests-v2 列出全部已安裝模型（含 5s 目錄快取）。"""
+        if self.provider == "openai_compat":
+            m = self.openai_model_name
+            if not m:
+                return []
+            if vision_only and not self.openai_vision_enabled:
+                return []
+            return [m]
         if self.chat_fn is not None:
             models = [self.model_name] if self.model_name else []
             if not vision_only and self.expand_model_name and self.expand_model_name not in models:
@@ -398,6 +487,56 @@ class OllamaRuntime:
         return any(m == target or m.split(":")[0] == target for m in avail)
 
     def check_health(self) -> dict[str, Any]:
+        if self.provider == "openai_compat":
+            base_url = self.openai_base_url
+            model = self.openai_model_name
+            key_ok = self.openai_api_key_configured
+            if self.chat_fn is not None:
+                return {
+                    "provider": "openai_compat",
+                    "endpoint": base_url,
+                    "api_key_configured": key_ok,
+                    "reachable": True,
+                    "ollama_reachable": True,
+                    "ollama_version": "openai-compat",
+                    "bin_exists": True,
+                    "bin_path": "",
+                    "model": model,
+                    "model_installed": bool(model),
+                    "available_models": [model] if model else [],
+                    "ollama_url": base_url,
+                    "models_dir": "",
+                }
+            reachable = False
+            available: list[str] = []
+            if base_url:
+                try:
+                    with httpx.Client(timeout=3.0) as client:
+                        mr = client.get(f"{base_url}/models", headers=self.openai_headers())
+                        if mr.status_code == 200:
+                            reachable = True
+                            data = mr.json().get("data") or []
+                            if isinstance(data, list):
+                                available = [str(m.get("id", "")) for m in data if isinstance(m, dict) and m.get("id")]
+                except Exception:
+                    pass
+            model_installed = bool(model) and (not available or model in available)
+            return {
+                "provider": "openai_compat",
+                "endpoint": base_url,
+                "api_key_configured": key_ok,
+                "reachable": reachable,
+                "ollama_reachable": reachable,
+                "ollama_version": "openai-compat" if reachable else None,
+                "bin_exists": bool(base_url),
+                "bin_path": "",
+                "model": model,
+                "model_installed": model_installed,
+                "available_models": available or ([model] if model else []),
+                "ollama_url": base_url,
+                "models_dir": "",
+            }
+
         bin_path = resolve_ollama_bin(str(self.config.get("ai_ollama_bin", "") or ""))
         models_dir_path = resolve_ollama_models_dir(str(self.config.get("ai_ollama_models_dir", "") or ""))
         models_dir = str(models_dir_path) if models_dir_path is not None else ""
@@ -406,6 +545,10 @@ class OllamaRuntime:
 
         if self.chat_fn is not None:
             return {
+                "provider": "ollama",
+                "endpoint": url,
+                "api_key_configured": False,
+                "reachable": True,
                 "ollama_reachable": True,
                 "ollama_version": "mock",
                 "bin_exists": True,
@@ -419,7 +562,7 @@ class OllamaRuntime:
 
         reachable = False
         version = None
-        available: list[str] = []
+        available = []
         try:
             with httpx.Client(timeout=2.5) as client:
                 vr = client.get(f"{url}/api/version")
@@ -440,6 +583,10 @@ class OllamaRuntime:
             available = self.list_installed_models()
         model_installed = bool(model) and any(m == model or m.split(":")[0] == model for m in available)
         return {
+            "provider": "ollama",
+            "endpoint": url,
+            "api_key_configured": False,
+            "reachable": reachable,
             "ollama_reachable": reachable,
             "ollama_version": version,
             "bin_exists": bool(bin_path and bin_path.is_file()),
@@ -454,6 +601,8 @@ class OllamaRuntime:
     def is_reachable_fast(self) -> bool:
         if self.chat_fn is not None:
             return True
+        if self.provider == "openai_compat":
+            return bool(self.openai_base_url)
         try:
             r = httpx.get(f"{self.ollama_url}/api/version", timeout=1.5)
             return r.status_code == 200
@@ -462,6 +611,12 @@ class OllamaRuntime:
 
     def ensure_ready(self) -> None:
         if self.chat_fn is not None:
+            return
+        if self.provider == "openai_compat":
+            if not self.openai_base_url:
+                raise RuntimeError("尚未設定 ai_openai_base_url，請於設定或 data/config.json 填入 OpenAI-compatible 端點")
+            if not self.openai_model_name:
+                raise RuntimeError("尚未設定 ai_openai_model，請指定要呼叫的模型名稱")
             return
         url = self.ollama_url
         if self.is_reachable_fast():
@@ -526,11 +681,61 @@ class OllamaRuntime:
             except Exception:
                 pass
 
+    def _chat_openai_compat(self, payload: dict[str, Any], timeout: float = 360.0) -> dict[str, Any]:
+        self.ensure_ready()
+        opts = payload.get("options") or {}
+        req_body: dict[str, Any] = {
+            "model": str(payload.get("model") or self.openai_model_name).strip(),
+            "messages": convert_messages_to_openai(
+                list(payload.get("messages") or []),
+                allow_images=self.openai_vision_enabled,
+            ),
+            "stream": False,
+        }
+        if opts.get("temperature") is not None:
+            req_body["temperature"] = float(opts["temperature"])
+        if opts.get("num_predict") is not None:
+            req_body["max_tokens"] = int(opts["num_predict"])
+        if opts.get("top_p") is not None:
+            req_body["top_p"] = float(opts["top_p"])
+        if opts.get("presence_penalty") is not None:
+            req_body["presence_penalty"] = float(opts["presence_penalty"])
+
+        with httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0)) as client:
+            resp = client.post(
+                f"{self.openai_base_url}/chat/completions",
+                headers=self.openai_headers(),
+                json=req_body,
+            )
+            if resp.status_code != 200:
+                raise RuntimeError(f"OpenAI-compatible 回應錯誤 ({resp.status_code})：{resp.text[:300]}")
+            data = resp.json()
+        choices = data.get("choices") or []
+        raw_content = ""
+        if choices and isinstance(choices[0], dict):
+            raw_content = str((choices[0].get("message") or {}).get("content") or "")
+        guard = RepetitionLoopGuard()
+        aborted = bool(raw_content and guard.feed(raw_content))
+        out: dict[str, Any] = {
+            "message": {
+                "role": "assistant",
+                "content": guard.clean_text() if aborted else raw_content,
+                "thinking": "",
+            },
+            "done": True,
+        }
+        if aborted:
+            out["repetition_aborted"] = True
+            out["repetition_reason"] = guard.reason
+        return out
+
     def chat(self, payload: dict[str, Any], timeout: float = 360.0) -> dict[str, Any]:
         if self.cancel_event.is_set():
             raise InterruptedError("使用者已取消")
         if self.chat_fn is None and not str(payload.get("model") or "").strip():
-            raise RuntimeError("尚未設定 AI 模型，請先安裝 Ollama 並於「AI 中心」選擇模型")
+            raise RuntimeError("尚未設定 AI 模型，請先於「AI 中心」選擇模型或設定 OpenAI-compatible 端點")
+        if self.chat_fn is None and self.provider == "openai_compat":
+            return self._chat_openai_compat(apply_anti_repeat_options(payload), timeout=timeout)
         guarded_payload = apply_anti_repeat_options(payload)
         if self.chat_fn is not None:
             res = self.chat_fn(guarded_payload)
@@ -628,7 +833,7 @@ class OllamaRuntime:
         return result
 
     def unload_model(self, model_name: str | None = None) -> None:
-        if self.chat_fn is not None:
+        if self.chat_fn is not None or self.provider == "openai_compat":
             return
         targets = [model_name] if model_name else [self.model_name, self.expand_model_name]
         seen: set[str] = set()

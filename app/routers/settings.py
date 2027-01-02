@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,10 @@ from app.deps import get_ai_tagger, get_config, get_media, get_security, require
 from app.infra.fs_utils import safe_unlink
 from app.schemas.models import CookiesContentBody, SettingsPatchBody
 from app.services.ai_prompts import update_custom_prompts
-from app.services.ai_runtime import resolve_ollama_bin, resolve_ollama_models_dir
+from app.services.ai_runtime import normalize_ai_provider, resolve_ollama_bin, resolve_ollama_models_dir
 from app.services.wd_tagger import detect_tagger_model_spec
+
+_ENV_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 
 router = APIRouter(tags=["settings"], dependencies=[Depends(require_auth)])
 
@@ -87,9 +90,15 @@ def get_settings(request: Request):
         "thumb_blur_level": str(cfg.get("thumb_blur_level", "medium")),
         "download_dedup_enabled": bool(cfg.get("download_dedup_enabled", True)),
         "ai_enabled": bool(cfg.get("ai_enabled", False)),
+        "ai_provider": ai_tagger.runtime.provider,
         "ai_auto_threshold": int(cfg.get("ai_auto_threshold", 40)),
         "ai_model": ai_tagger.model_name,
         "ai_expand_model": ai_tagger.expand_model_name,
+        "ai_openai_base_url": ai_tagger.runtime.openai_base_url,
+        "ai_openai_api_key_env": str(cfg.get("ai_openai_api_key_env", "") or ""),
+        "ai_openai_api_key_configured": ai_tagger.runtime.openai_api_key_configured,
+        "ai_openai_model": ai_tagger.runtime.openai_model_name,
+        "ai_openai_vision": ai_tagger.runtime.openai_vision_enabled,
         "ai_installed_models": ai_tagger.runtime.list_installed_models(vision_only=True),
         "ai_all_installed_models": ai_tagger.runtime.list_installed_models(vision_only=False),
         "ai_backup_download": ai_tagger.runtime.get_backup_download_status(),
@@ -173,6 +182,36 @@ def patch_settings(body: SettingsPatchBody, request: Request):
         patch["download_dedup_enabled"] = bool(body.download_dedup_enabled)
     if body.ai_enabled is not None:
         patch["ai_enabled"] = bool(body.ai_enabled)
+    if body.ai_provider is not None:
+        if not security.is_local_request(request):
+            raise HTTPException(status_code=403, detail="切換 AI 模型後端僅限本機操作")
+        raw_prov = body.ai_provider.strip().lower()
+        if raw_prov not in ("ollama", "openai_compat", "openai-compatible", "openai"):
+            raise HTTPException(status_code=400, detail="ai_provider 僅支援 ollama 或 openai_compat")
+        patch["ai_provider"] = normalize_ai_provider(raw_prov)
+    if body.ai_openai_base_url is not None:
+        if not security.is_local_request(request):
+            raise HTTPException(status_code=403, detail="更改 OpenAI-compatible 端點僅限本機操作")
+        bu = body.ai_openai_base_url.strip().rstrip("/")
+        if bu:
+            parsed_bu = urlparse(bu)
+            if parsed_bu.scheme not in ("http", "https") or not parsed_bu.hostname:
+                raise HTTPException(status_code=400, detail="ai_openai_base_url 須為有效的 http:// 或 https:// 網址")
+        patch["ai_openai_base_url"] = bu
+    if body.ai_openai_api_key_env is not None:
+        if not security.is_local_request(request):
+            raise HTTPException(status_code=403, detail="更改 API 金鑰環境變數名稱僅限本機操作")
+        ek = body.ai_openai_api_key_env.strip()
+        if ek and not _ENV_NAME_RE.match(ek):
+            raise HTTPException(status_code=400, detail="ai_openai_api_key_env 須為大寫環境變數名稱（如 OPENAI_API_KEY），勿直接填入密鑰")
+        patch["ai_openai_api_key_env"] = ek
+    if body.ai_openai_model is not None:
+        om = body.ai_openai_model.strip()
+        if len(om) > 160:
+            raise HTTPException(status_code=400, detail="OpenAI-compatible 模型名稱過長")
+        patch["ai_openai_model"] = om
+    if body.ai_openai_vision is not None:
+        patch["ai_openai_vision"] = bool(body.ai_openai_vision)
     if body.ai_auto_threshold is not None:
         val = int(body.ai_auto_threshold)
         patch["ai_auto_threshold"] = 0 if val <= 0 else max(5, min(200, val))

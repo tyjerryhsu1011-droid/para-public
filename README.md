@@ -2,16 +2,19 @@
 
 > **本機優先的私密媒體收藏架**：零帳號、零雲端上傳、支援密碼／Passkey／Android 原生指紋鎖、標籤與邏輯門整理、網頁連結收錄，以及選配的本機離線 AI 標註與創作輔助。
 
-本發行版為 **完全去識別化白板版本**（`MIT` 授權），不含任何個人設定、金鑰、媒體檔或大型 AI 模型權重。
+本發行版為 **完全去識別化白板版本**（`MIT` 授權），已與個人主線分流，定位為**模型無關的私密媒體與 AI 互動底座**——不含任何個人設定、金鑰、媒體檔或大型 AI 模型權重。
+
+> **關於本機模型推薦定位**：文件內提及的選配本機方案（Ollama ＋ WD-Eva02／Camie v2）原始出發點是 **NSFW／無審查、完全離線的本地功能服務**。若你要接的是其他一般用途、SFW 或自選決策模型，可透過內建 `ai_provider: "openai_compat"` 統一轉接介面直接接入（詳見 [docs/MODEL_ADAPTERS.md](docs/MODEL_ADAPTERS.md)）。
 
 ---
 
 ## 核心特色
 
-- **本機私密安全**：預設僅綁定 `127.0.0.1:8788` 與 IP 白名單；密碼採 Argon2id 雜湊，遠端手機強制走 HTTPS（建議搭配 Tailscale Serve），支援 WebAuthn Passkey 與閒置自動上鎖。
-- **兩種開箱模式**：
-  - **純圖庫模式（零 GPU 門檻）**：安裝完即可瀏覽、上傳、建標籤、霧化預覽、邏輯門篩選、資源回收區與網址下載。
-  - **進階 AI 模式（全離線選配）**：可自行放入 WD-Eva02 ONNX 模型做純 CPU 二次元特徵標註與純程式碼規則分類，或連接本機 Ollama 執行視覺分類與文字擴寫。
+- **本機私密安全**：預設僅綁定 `127.0.0.1:8788` 與 IP 白名單；密碼採 Argon2id 雜湊，遠端手機強制走 HTTPS（建議搭配 Tailscale Serve）與閒置自動上鎖。
+- **三種開箱模式**：
+  - **純圖庫模式（零 GPU 門檻）**：安裝完即可瀏覽、上傳、建標籤、霧化預覽、邏輯門篩選、資源回收區、斷線防清保護與網址下載。
+  - **本機無審查／離線 AI 模式（選配）**：可自行放入 WD-Eva02／Camie ONNX 模型做純 CPU 特徵標註與規則分類，或連接本機 Ollama（適合 NSFW／完全離線工作流）。
+  - **白板轉接模式（接任意決策模型）**：內建 `openai_compat` 接口（支援 LM Studio、vLLM、`llama.cpp` server、LiteLLM、OpenAI、Gemini 等）與標準標籤寫入 API，專供 AI 部署代理直接適配。
 - **完整格式相容**：內建 `imageio-ffmpeg` 自動處理影片縮圖與中繼資料，內建 `pillow-heif` 支援 iPhone `.heic` / `.heif` 照片。
 - **跨平台與手機協作**：Windows 提供系統匣（`start_para.bat` / `run_para.pyw`）；macOS / Linux / 無頭伺服器提供純 CLI 模式（`run_cli.py`）；手機支援 Android 11+ 原生 APK（分享面板盲投＋硬體指紋鎖）與 iOS PWA。
 
@@ -105,7 +108,8 @@ uv sync
 
 ## 進階文件
 
-- [docs/MODELS.md](docs/MODELS.md) — WD-Eva02 與 Ollama 官方模型來源、放置路徑與 VRAM 分級推薦
+- [docs/MODEL_ADAPTERS.md](docs/MODEL_ADAPTERS.md) — **白板化模型轉接規格書**（OpenAI-compatible 接口、環境變數金鑰、自訂標註／決策模型 API 契約，專供 AI Agent 接線）
+- [docs/MODELS.md](docs/MODELS.md) — 本機 NSFW／無審查離線模型定位說明、WD-Eva02 與 Ollama 官方來源與 VRAM 檔位參考
 - [docs/VPN_AND_MOBILE.md](docs/VPN_AND_MOBILE.md) — Tailscale HTTPS 反代、Android APK（Android 11+）與 iOS PWA 設定教學
 - [docs/AI_DEPLOY_GUIDE.md](docs/AI_DEPLOY_GUIDE.md) — 專為 AI 部署代理撰寫的結構化自適應部署規格書
 

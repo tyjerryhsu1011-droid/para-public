@@ -255,9 +255,14 @@ class SettingsPatchBody(BaseModel):
     thumb_blur_level: str | None = None
     download_dedup_enabled: bool | None = None
     ai_enabled: bool | None = None
+    ai_provider: str | None = None
     ai_auto_threshold: int | None = None
     ai_model: str | None = None
     ai_expand_model: str | None = None
+    ai_openai_base_url: str | None = None
+    ai_openai_api_key_env: str | None = None
+    ai_openai_model: str | None = None
+    ai_openai_vision: bool | None = None
     ai_wd_enabled: bool | None = None
     ai_wd_fast_pass: bool | None = None
     ai_wd_model_dir: str | None = None

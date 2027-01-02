@@ -145,19 +145,25 @@ export async function openAiCenterSheet({
 
   const wdEngines = Array.isArray(settings.ai_wd_engines) ? settings.ai_wd_engines : [];
   const activeWdDir = String(settings.ai_wd_model_dir || '');
-  const activeModel = String(settings.ai_expand_model || settings.ai_model || '');
+  const activeProvider = String(settings.ai_provider || 'ollama');
+  const isOpenAiCompat = activeProvider === 'openai_compat';
+  const activeModel = isOpenAiCompat
+    ? String(settings.ai_openai_model || '')
+    : String(settings.ai_expand_model || settings.ai_model || '');
   const allModels = Array.isArray(settings.ai_all_installed_models) && settings.ai_all_installed_models.length > 0
     ? settings.ai_all_installed_models
     : (Array.isArray(settings.ai_installed_models) ? settings.ai_installed_models : []);
   const wdReady = Boolean(wdStatus?.wd_ready ?? settings.wd_ready);
-  const ollamaReady = Boolean(settings.ollama_ready || allModels.length > 0);
-  const showWhiteboardGuide = !wdReady && allModels.length === 0 && !ollamaReady;
+  const providerConfigured = isOpenAiCompat
+    ? Boolean(settings.ai_openai_base_url && settings.ai_openai_model)
+    : Boolean(settings.ollama_ready || allModels.length > 0);
+  const showWhiteboardGuide = !wdReady && allModels.length === 0 && !providerConfigured;
 
   body.innerHTML = `
     ${showWhiteboardGuide ? `
       <section class="section-block aicen-sec">
         <div class="form-hint">
-          目前為<strong>純圖庫模式</strong>：未偵測到本機 WD 或 Ollama 模型，瀏覽、標籤與下載功能皆可正常使用。若要啟用自動標註或 AI 創作，請依 <code>docs/MODELS.md</code> 放置模型並在「設定 → 本機路徑與遠端存取」指定資料夾。
+          目前為<strong>純圖庫模式</strong>：未偵測到本機 WD 或已設定的 AI 後端，瀏覽、標籤與下載功能皆可正常使用。若要啟用自動標註或 AI 互動，可依 <code>docs/MODELS.md</code> 使用本機模型，或依 <code>docs/MODEL_ADAPTERS.md</code> 改接任意 OpenAI-compatible 決策模型。
         </div>
       </section>
     ` : ''}
@@ -193,8 +199,8 @@ export async function openAiCenterSheet({
         <h3 class="section-title">AI 創作與互動引擎</h3>
         ${onOpenAiChat ? `<button type="button" class="btn btn-primary btn-sm" id="aicen-open-chat">${icon('flask', 'is-sm')}<span>開啟 AI</span></button>` : ''}
       </div>
-      ${!ollamaReady ? `<div class="form-hint st-hint-mb10">尚未偵測到 Ollama 或已安裝模型；可先使用純圖庫模式，或參考 <code>docs/MODELS.md</code> 選擇符合顯卡 VRAM 的模型。</div>` : ''}
-      <div class="form-hint" style="margin-bottom:8px">目前模型：${escapeHtml(shortModelLabel(activeModel) || '未設定')}（可於 AI 視窗頂部即時切換）</div>
+      ${!providerConfigured ? `<div class="form-hint st-hint-mb10">尚未設定 AI 後端或本機模型；可先使用純圖庫模式，或參考 <code>docs/MODEL_ADAPTERS.md</code> 改接 OpenAI-compatible 決策模型／<code>docs/MODELS.md</code> 放置本機模型。</div>` : ''}
+      <div class="form-hint" style="margin-bottom:8px">目前後端：${isOpenAiCompat ? 'OpenAI-compatible' : 'Ollama'} · 模型：${escapeHtml(shortModelLabel(activeModel) || '未設定')}${!isOpenAiCompat ? '（可於 AI 視窗頂部即時切換）' : ''}</div>
       <div id="aicen-health-msg" class="form-hint st-hint-mt6 hidden"></div>
       <div class="aicen-grid st-hint-mt8">
         <button type="button" class="btn btn-secondary btn-sm" id="aicen-open-tuning">${icon('sliders', 'is-sm')}<span>提示詞與預設</span></button>
@@ -326,12 +332,17 @@ export async function openAiCenterSheet({
       const h = st.health || {};
       if (msgEl) {
         msgEl.classList.remove('hidden');
-        if (h.ollama_reachable && h.model_installed) {
+        const reachable = Boolean(h.reachable ?? h.ollama_reachable);
+        const provLabel = h.provider === 'openai_compat' ? 'OpenAI-compatible' : 'Ollama';
+        if (reachable && h.model_installed) {
           msgEl.className = 'form-hint st-hint-mt6 st-text-ok';
-          msgEl.textContent = `在線 · v${h.ollama_version || '?'} · ${shortModelLabel(h.model)}`;
-        } else if (h.ollama_reachable) {
+          msgEl.textContent = `在線 · ${provLabel} · ${shortModelLabel(h.model)}`;
+        } else if (reachable) {
           msgEl.className = 'form-hint st-hint-mt6';
-          msgEl.textContent = `在線 · 缺少 ${shortModelLabel(h.model)}`;
+          msgEl.textContent = `在線 · ${provLabel} · 未找到 ${shortModelLabel(h.model)}`;
+        } else if (h.provider === 'openai_compat') {
+          msgEl.className = 'form-hint st-hint-mt6';
+          msgEl.textContent = h.endpoint ? 'OpenAI-compatible 端點暫無回應' : '尚未設定 OpenAI-compatible 端點';
         } else if (h.bin_exists) {
           msgEl.className = 'form-hint st-hint-mt6';
           msgEl.textContent = 'Ollama 待命';

@@ -17,7 +17,13 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from app.config import ConfigManager, resolve_ffmpeg_exe
-from app.services.ai_runtime import resolve_ollama_bin, resolve_ollama_models_dir
+from app.services.ai_runtime import (
+    normalize_ai_provider,
+    resolve_ollama_bin,
+    resolve_ollama_models_dir,
+    resolve_openai_api_key,
+    resolve_openai_base_url,
+)
 from app.services.wd_tagger import WDTaggerService
 
 REQUIRED_MODULES = [
@@ -25,7 +31,6 @@ REQUIRED_MODULES = [
     ("uvicorn", "uvicorn"),
     ("python-multipart", "multipart"),
     ("argon2-cffi", "argon2"),
-    ("webauthn", "webauthn"),
     ("pillow", "PIL"),
     ("pillow-heif", "pillow_heif"),
     ("numpy", "numpy"),
@@ -198,6 +203,14 @@ def run_doctor() -> dict[str, Any]:
 
     gpu = _detect_gpu()
     ollama = _check_ollama(cfg)
+    ai_provider_info = {
+        "provider": normalize_ai_provider(str(cfg.get("ai_provider", "ollama") or "ollama")),
+        "openai_base_url": resolve_openai_base_url(str(cfg.get("ai_openai_base_url", "") or "")),
+        "openai_model": str(cfg.get("ai_openai_model", "") or "").strip(),
+        "openai_vision": bool(cfg.get("ai_openai_vision", False)),
+        "openai_api_key_env": str(cfg.get("ai_openai_api_key_env", "") or "").strip(),
+        "openai_api_key_configured": bool(resolve_openai_api_key(cfg)),
+    }
     tailscale = _check_tailscale()
     port_info = _check_port(host, port)
     downloaders = _check_downloaders()
@@ -253,6 +266,7 @@ def run_doctor() -> dict[str, Any]:
             **downloaders,
         },
         "gpu": gpu,
+        "ai_provider": ai_provider_info,
         "ollama": ollama,
         "wd_tagger": {
             "model_dir": str(wd_dir),
@@ -294,6 +308,11 @@ def _print_human(report: dict[str, Any]) -> None:
     print(f"顯示卡 VRAM   : {g_txt}")
     print(f"建議 AI 檔位  : {gpu['recommended_tier']} — {gpu['recommendation']}")
 
+    ap = report["ai_provider"]
+    if ap["provider"] == "openai_compat":
+        print(f"AI 後端       : openai_compat ({ap['openai_base_url'] or '未設端點'}) / 模型={ap['openai_model'] or '未設定'} / Key={'已設定' if ap['openai_api_key_configured'] else '未設定'}")
+    else:
+        print("AI 後端       : ollama（本機優先；可改接 openai_compat 任意決策模型）")
     ol = report["ollama"]
     print(f"Ollama        : 執行檔={'OK' if ol['bin_exists'] else '未偵測'} / 連線={'在線 v' + str(ol['version'] or '?') if ol['reachable'] else '離線'} / 已載入清單={len(ol['installed_models'])} 個")
     wd = report["wd_tagger"]
