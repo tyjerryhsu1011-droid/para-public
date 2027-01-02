@@ -13,6 +13,7 @@ from app.schemas.models import (
     CoverMediaBody,
     CoverVideoFrameBody,
     TagLogicApplyBody,
+    TagLogicPreviewBody,
     TagLogicRuleCreateBody,
     TagLogicRulePatchBody,
     TagMergeBody,
@@ -75,9 +76,41 @@ def post_logic_rule(body: TagLogicRuleCreateBody, request: Request):
             body.rule_type,
             body.source_tag_ids,
             body.target_tag_id,
+            target_tag_ids=body.target_tag_ids,
+            any_tag_ids=body.any_tag_ids,
+            any_min_count=body.any_min_count,
+            not_tag_ids=body.not_tag_ids,
+            wd_must=body.wd_must,
+            wd_any=body.wd_any,
+            wd_not=body.wd_not,
+            wd_min_score=body.wd_min_score,
+            name=body.name,
             enabled=body.enabled,
             apply_to_manual=body.apply_to_manual,
             apply_to_ai=body.apply_to_ai,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/logic-rules/preview")
+async def post_preview_logic_rule(body: TagLogicPreviewBody, request: Request):
+    try:
+        return await asyncio.to_thread(
+            get_media(request).preview_logic_rule,
+            rule_type=body.rule_type,
+            source_tag_ids=body.source_tag_ids,
+            target_tag_id=body.target_tag_id,
+            target_tag_ids=body.target_tag_ids,
+            any_tag_ids=body.any_tag_ids,
+            any_min_count=body.any_min_count,
+            not_tag_ids=body.not_tag_ids,
+            wd_must=body.wd_must,
+            wd_any=body.wd_any,
+            wd_not=body.wd_not,
+            wd_min_score=body.wd_min_score,
+            name=body.name,
+            preview_limit=body.preview_limit,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -91,6 +124,18 @@ def patch_logic_rule(rule_id: str, body: TagLogicRulePatchBody, request: Request
             enabled=body.enabled,
             apply_to_manual=body.apply_to_manual,
             apply_to_ai=body.apply_to_ai,
+            rule_type=body.rule_type,
+            name=body.name,
+            source_tag_ids=body.source_tag_ids,
+            any_tag_ids=body.any_tag_ids,
+            any_min_count=body.any_min_count,
+            not_tag_ids=body.not_tag_ids,
+            wd_must=body.wd_must,
+            wd_any=body.wd_any,
+            wd_not=body.wd_not,
+            wd_min_score=body.wd_min_score,
+            target_tag_id=body.target_tag_id,
+            target_tag_ids=body.target_tag_ids,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -106,7 +151,12 @@ def delete_logic_rule(rule_id: str, request: Request):
 
 @router.post("/logic-rules/apply")
 async def post_apply_logic_rules(body: TagLogicApplyBody, request: Request):
-    return await asyncio.to_thread(get_media(request).apply_logic_rules, body.dry_run)
+    return await asyncio.to_thread(
+        get_media(request).apply_logic_rules,
+        body.dry_run,
+        body.rule_ids or None,
+        body.preview_limit,
+    )
 
 
 # 必須置於 /{tag_id} 之前，避免路徑參數吃掉 collections

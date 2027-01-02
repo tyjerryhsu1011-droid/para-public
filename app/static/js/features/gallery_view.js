@@ -13,7 +13,6 @@ import {
 } from '../core/store.js';
 import {
   ensureThumbPipeline,
-  getCachedThumbUrl,
   getRenderGen,
   invalidateMediaThumbs,
   observeThumbImages,
@@ -55,6 +54,8 @@ export function createGalleryView({
 
   function getMasonryColumnCount() {
     const w = window.innerWidth;
+    if (w >= 1880) return 7;
+    if (w >= 1560) return 6;
     if (w >= 1280) return 5;
     if (w >= 960) return 4;
     if (w >= 640) return 3;
@@ -64,6 +65,7 @@ export function createGalleryView({
   function openGallery({
     untagged = false,
     tagIds = [],
+    wdTags = [],
     match = 'all',
     aiFilter = 'all',
     sort = 'newest',
@@ -76,9 +78,11 @@ export function createGalleryView({
     }
     state.view = 'gallery';
     state.activeCollectionName = collectionName || '';
+    const cleanWdTags = Array.isArray(wdTags) ? wdTags.map((t) => String(t || '').trim().toLowerCase()).filter(Boolean) : [];
     state.query = {
       untagged: Boolean(untagged),
       tagIds: untagged ? [] : [...tagIds],
+      wdTags: untagged ? [] : [...new Set(cleanWdTags)],
       match: match === 'any' ? 'any' : 'all',
       aiFilter: aiFilter || 'all',
       excludeTags: Array.isArray(excludeTags) ? [...excludeTags] : [],
@@ -93,7 +97,8 @@ export function createGalleryView({
 
     resetViewMediaPipeline();
     const singleTag = getSingleContextTag();
-    const initialCount = singleTag ? (singleTag.count ?? 0) : (!state.query.untagged && state.query.tagIds.length === 0 ? state.totalCount : 0);
+    const isPlainAll = !state.query.untagged && state.query.tagIds.length === 0 && state.query.wdTags.length === 0;
+    const initialCount = singleTag ? (singleTag.count ?? 0) : (isPlainAll ? state.totalCount : 0);
     renderTopbar(initialCount);
     renderBottomBar();
     renderClipboard();
@@ -110,6 +115,7 @@ export function createGalleryView({
     try {
       const res = await api.queryMedia({
         tagIds: state.query.tagIds,
+        wdTags: state.query.wdTags,
         untagged: state.query.untagged,
         match: state.query.match,
         sort: state.sort,
@@ -826,9 +832,6 @@ export function createGalleryView({
           }
         },
       });
-    },
-    launchTriageHere: () => {
-      openTriage(state.items, { startIndex: 0 });
     },
   };
 }

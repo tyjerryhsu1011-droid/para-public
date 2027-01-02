@@ -12,10 +12,6 @@ export function pushUndo(entry) {
   }
 }
 
-export function canUndo() {
-  return stack.length > 0 && !busy;
-}
-
 export async function performUndo() {
   if (busy || stack.length === 0) return null;
   const top = stack.pop();

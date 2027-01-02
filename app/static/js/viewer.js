@@ -14,6 +14,7 @@ export function createViewer({
   onItemChange,
   onRecordView,
   onEditTags,
+  onQuickOrganize,
   onOpenSource,
   onExpand,
   onDelete,
@@ -22,6 +23,7 @@ export function createViewer({
   let index = 0;
   let openFlag = false;
   let hudVisible = true;
+  let tagStripExpanded = false;
   let videoMuted = true;
 
   let scale = 1;
@@ -97,9 +99,16 @@ export function createViewer({
   function buildTagStripHtml(item) {
     const details = (typeof getTagDetails === 'function' ? getTagDetails(item) : []) || [];
     if (details.length === 0) {
-      return `<span class="viewer-tag-pill is-untagged">無標籤</span>`;
+      return `<button type="button" class="viewer-tag-pill viewer-tag-toggle is-untagged" id="vw-tag-toggle"><span>無標籤</span></button>`;
     }
-    return details.map((d) => {
+    const toggleBtn = `
+      <button type="button" class="viewer-tag-pill viewer-tag-toggle${tagStripExpanded ? ' is-open' : ''}" id="vw-tag-toggle" aria-expanded="${tagStripExpanded ? 'true' : 'false'}">
+        <span>標籤 (${details.length})</span>
+        ${icon(tagStripExpanded ? 'chevronDown' : 'chevronUp', 'is-xs')}
+      </button>
+    `;
+    if (!tagStripExpanded) return toggleBtn;
+    const pills = details.map((d) => {
       if (d.source === 'ai') {
         return `<span class="viewer-tag-pill is-ai" title="${escapeHtml(d.evidence || 'AI 自動標記')}">${icon('ai', 'is-xs')}<span>${escapeHtml(d.name)}</span></span>`;
       }
@@ -108,6 +117,7 @@ export function createViewer({
       }
       return `<span class="viewer-tag-pill"><span>${escapeHtml(d.name)}</span></span>`;
     }).join('');
+    return toggleBtn + pills;
   }
 
   function syncCurrentTagStrip() {
@@ -139,7 +149,7 @@ export function createViewer({
       dot.classList.toggle('is-streaming', Boolean(st.streaming));
       btn.classList.toggle('has-ai-running', Boolean(st.streaming));
     };
-    applyDot(rootEl.querySelector('#vw-expand-btn'), info.expand);
+    applyDot(rootEl.querySelector('#vw-expand-btn'), info.chat);
   }
 
   function updateHudState() {
@@ -199,8 +209,6 @@ export function createViewer({
         ${buildTagStripHtml(item)}
       </div>
 
-      <div id="vw-expand-layer" class="exp-overlay is-inline hidden"></div>
-
       <div class="viewer-hud-bottom">
         <div class="viewer-hud-bar">
           ${isVideo ? `<button type="button" class="viewer-pill-btn" id="vw-mute-btn"></button>` : ''}
@@ -208,10 +216,16 @@ export function createViewer({
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
             <span>標籤</span>
           </button>
+          ${onQuickOrganize ? `
+            <button type="button" class="viewer-pill-btn" id="vw-triage-btn" aria-label="快速整理">
+              ${icon('bolt', 'is-sm')}
+              <span>整理</span>
+            </button>
+          ` : ''}
           ${onExpand ? `
-            <button type="button" class="viewer-pill-btn viewer-ai-btn" id="vw-expand-btn" aria-label="文字擴寫 (E)">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-              <span>擴寫</span>
+            <button type="button" class="viewer-pill-btn viewer-ai-btn" id="vw-expand-btn" aria-label="帶入主頁 AI 對話 (E)">
+              ${icon('flask', 'is-sm')}
+              <span>AI 對話</span>
             </button>
           ` : ''}
           <span class="viewer-hud-spacer" aria-hidden="true"></span>
@@ -279,12 +293,29 @@ export function createViewer({
       if (item) onEditTags?.(item);
     };
     rootEl.querySelector('#vw-tags-btn')?.addEventListener('click', openTagsHandler);
+    rootEl.querySelector('#vw-triage-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const item = currentItem();
+      if (item && onQuickOrganize) onQuickOrganize(item);
+    });
     rootEl.querySelector('#vw-source-btn')?.addEventListener('click', (e) => {
       e.stopPropagation();
       const item = currentItem();
       if (item?.source_url) onOpenSource?.(item);
     });
     rootEl.querySelector('#vw-tag-strip')?.addEventListener('click', (e) => {
+      if (e.target.closest('#vw-tag-toggle')) {
+        e.stopPropagation();
+        const item = currentItem();
+        const details = (typeof getTagDetails === 'function' && item ? getTagDetails(item) : []) || [];
+        if (details.length === 0) {
+          openTagsHandler(e);
+          return;
+        }
+        tagStripExpanded = !tagStripExpanded;
+        syncCurrentTagStrip();
+        return;
+      }
       if (e.target.closest('.viewer-tag-pill')) openTagsHandler(e);
     });
     rootEl.querySelector('#vw-expand-btn')?.addEventListener('click', (e) => {
@@ -424,10 +455,25 @@ export function createViewer({
           }
         } else {
           lastTapTime = now;
+          const tapX = e.clientX;
+          const tapY = e.clientY;
           singleTapTimer = setTimeout(() => {
+            if (activeImgEl && scale <= 1.05) {
+              const vw = window.innerWidth || 1;
+              const vh = window.innerHeight || 1;
+              const inMiddleBand = tapY > vh * 0.14 && tapY < vh * 0.84;
+              if (inMiddleBand && tapX < vw * 0.34 && index > 0) {
+                step(-1);
+                return;
+              }
+              if (inMiddleBand && tapX > vw * 0.66 && index < items.length - 1) {
+                step(1);
+                return;
+              }
+            }
             hudVisible = !hudVisible;
             updateHudState();
-          }, activeImgEl ? 220 : 0);
+          }, activeImgEl ? 200 : 0);
         }
         mode = null;
         return;
@@ -501,6 +547,7 @@ export function createViewer({
     index = Math.max(0, Math.min(items.length - 1, startIndex));
     openFlag = true;
     hudVisible = true;
+    tagStripExpanded = false;
     rootEl.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     renderCurrent();
@@ -553,32 +600,10 @@ export function createViewer({
     }
   }
 
-  function jumpToMediaId(mediaId) {
-    if (!openFlag || !mediaId) return false;
-    const idx = items.findIndex((x) => x.id === mediaId);
-    if (idx === -1) return false;
-    if (idx !== index) {
-      index = idx;
-      renderCurrent();
-    }
-    return true;
-  }
-
-  function setExpandOverlayActive(active) {
-    rootEl.classList.toggle('is-expand-open', Boolean(active));
-    if (active) {
-      hudVisible = true;
-      updateHudState();
-    }
-  }
-
   return {
     open,
     close,
-    jumpToMediaId,
-    setExpandOverlayActive,
-    getExpandHostEl: () => rootEl.querySelector('#vw-expand-layer'),
-    getActiveMediaEl: () => activeImgEl || activeVideoEl,
+    step,
     getCurrentItem: currentItem,
     updateItemTags,
     refreshCurrentTags,

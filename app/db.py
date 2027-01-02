@@ -121,6 +121,8 @@ CREATE TABLE IF NOT EXISTS media_items (
     wd_tags_json TEXT,
     wd_scanned_at REAL,
     source_url TEXT NOT NULL DEFAULT '',
+    user_note TEXT NOT NULL DEFAULT '',
+    content_hash TEXT,
     view_count INTEGER NOT NULL DEFAULT 0,
     last_viewed_at REAL,
     created_at REAL NOT NULL
@@ -156,6 +158,7 @@ CREATE TABLE IF NOT EXISTS tag_logic_rules (
     rule_type TEXT NOT NULL,
     source_tag_ids TEXT NOT NULL,
     target_tag_id TEXT NOT NULL,
+    spec_json TEXT NOT NULL DEFAULT '{}',
     enabled INTEGER NOT NULL DEFAULT 1,
     apply_to_manual INTEGER NOT NULL DEFAULT 1,
     apply_to_ai INTEGER NOT NULL DEFAULT 1,
@@ -218,6 +221,7 @@ CREATE TABLE IF NOT EXISTS download_jobs (
     status TEXT NOT NULL,
     engine TEXT,
     saved_count INTEGER NOT NULL DEFAULT 0,
+    skipped_duplicates INTEGER NOT NULL DEFAULT 0,
     saved_media_ids TEXT NOT NULL DEFAULT '[]',
     error TEXT,
     created_at REAL NOT NULL,
@@ -341,6 +345,7 @@ class Database:
                     ("saved_media_ids", "TEXT NOT NULL DEFAULT '[]'"),
                     ("target_tag_ids", "TEXT NOT NULL DEFAULT '[]'"),
                     ("target_tag_names", "TEXT NOT NULL DEFAULT '[]'"),
+                    ("skipped_duplicates", "INTEGER NOT NULL DEFAULT 0"),
                 ],
             )
             self._ensure_columns(
@@ -385,6 +390,8 @@ class Database:
                     ("wd_tags_json", "TEXT"),
                     ("wd_scanned_at", "REAL"),
                     ("source_url", "TEXT NOT NULL DEFAULT ''"),
+                    ("user_note", "TEXT NOT NULL DEFAULT ''"),
+                    ("content_hash", "TEXT"),
                     ("view_count", "INTEGER NOT NULL DEFAULT 0"),
                     ("last_viewed_at", "REAL"),
                 ],
@@ -412,17 +419,24 @@ class Database:
                 ],
             )
 
-            # 索引升級：移除與主鍵 (media_id, tag_id) 重複的冗餘索引，改建覆蓋與來源索引
+            self._ensure_columns(
+                conn,
+                "tag_logic_rules",
+                [
+                    ("spec_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ],
+            )
+
+            # 索引升級：移除冗餘索引，未掃 WD 圖一律查 wd_tags_json IS NULL
             conn.execute("DROP INDEX IF EXISTS idx_media_tags_media")
             conn.execute("DROP INDEX IF EXISTS idx_media_tags_tag")
+            conn.execute("DROP INDEX IF EXISTS idx_media_wd_unscanned")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_media_tags_tag_media ON media_tags(tag_id, media_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_media_tags_source ON media_tags(source, tag_id)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_media_kind_mtime ON media_items(kind, mtime DESC, id ASC)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_media_size_hash ON media_items(size, content_hash)")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_media_ai_unscanned ON media_items(id) WHERE ai_scanned_at IS NULL"
-            )
-            conn.execute(
-                "CREATE INDEX IF NOT EXISTS idx_media_wd_unscanned ON media_items(id) WHERE wd_scanned_at IS NULL"
             )
 
             conn.execute(

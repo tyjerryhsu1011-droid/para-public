@@ -19,13 +19,13 @@
 
 .tr-topbar {
   flex-shrink: 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: #08080a;
+  border-bottom: 1px solid var(--border);
+  background: #000000;
 }
 
 .tr-progress-track {
-  height: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  height: 2px;
+  background: var(--border-subtle);
 }
 
 .tr-progress-fill {
@@ -89,8 +89,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #0c0c10;
-  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  background: #000000;
+  border-left: 1px solid var(--border);
 }
 
 .tr-controls-body {
@@ -119,17 +119,17 @@
 }
 
 .tr-mini-btn {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  background: transparent;
   color: var(--text);
-  border-radius: 999px;
-  padding: 3px 9px;
+  border-radius: var(--radius-xs);
+  padding: 3px 8px;
   font-size: 11px;
   cursor: pointer;
 }
 
 .tr-mini-btn.is-ai { border-color: var(--ai-border); color: var(--ai-text); }
-.tr-mini-btn.is-danger { border-color: rgba(255, 105, 97, 0.45); color: #ff9a94; }
+.tr-mini-btn.is-danger { border-color: rgba(244, 33, 46, 0.45); color: #ff8e96; }
 
 .tr-current-tags {
   display: flex;
@@ -146,8 +146,8 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
-  border-radius: 999px;
+  padding: 4px 9px;
+  border-radius: var(--radius-sm);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -160,14 +160,14 @@
 }
 
 .tr-pill.is-manual {
-  background: #ffffff;
-  border: 1px solid #ffffff;
-  color: #000000;
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--accent-ink);
 }
 
 .tr-pill.is-fmt {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  border: 1px solid var(--border);
   color: var(--text-dim);
   cursor: default;
 }
@@ -189,49 +189,10 @@
   margin-top: 8px;
   font-size: 11px;
   color: var(--text-dim);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
   padding: 6px 8px;
-  border-radius: 8px;
-}
-
-.tr-quick-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.tr-quick-chip {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 9px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text);
-  font-size: 12px;
-  cursor: pointer;
-  min-width: 0;
-}
-
-.tr-quick-chip.active {
-  background: #ffffff;
-  color: #000000;
-  border-color: #ffffff;
-  font-weight: 700;
-}
-
-.tr-key-hint {
-  font-size: 10px;
-  opacity: 0.5;
-  flex-shrink: 0;
-}
-
-.tr-quick-name {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  border-radius: var(--radius-xs);
 }
 
 .tr-extra-grid {
@@ -245,11 +206,11 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  background: #08080a;
+  border-top: 1px solid var(--border);
+  background: #000000;
 }
 
-.tr-act-del svg, #tr-undo-btn svg {
+.tr-act-del svg {
   width: 15px;
   height: 15px;
   stroke: currentColor;
@@ -273,9 +234,9 @@
 }
 
 .tr-help-card {
-  background: #141418;
+  background: #000000;
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-sm);
   padding: 18px 20px;
   max-width: 440px;
   width: 100%;
@@ -292,10 +253,11 @@
 }
 
 .tr-help-grid kbd {
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  padding: 2px 6px;
-  border-radius: 6px;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
   font-family: inherit;
   margin-right: 4px;
 }
@@ -312,16 +274,16 @@
   max-width: 380px;
   width: 100%;
   text-align: center;
-  padding: 28px 24px;
-  border-radius: 20px;
-  background: #111116;
+  padding: 26px 22px;
+  border-radius: var(--radius-sm);
+  background: #000000;
   border: 1px solid var(--border);
 }
 
 .tr-done-icon {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-sm);
   margin: 0 auto 14px;
   display: flex;
   align-items: center;
@@ -333,4 +295,13 @@
 .tr-done-stats { color: var(--text-muted); font-size: 14px; margin: 10px 0 22px; }
 
 .tr-mobile-more-btn { display: none; }
-.sheet.tr-half-sheet { max-height: 54dvh; }
+/* Triage 半高快速選標籤：鎖定高度防輸入搜尋時整窗上下跳動，仍保留上方原圖視野 */
+.sheet.tr-half-sheet {
+  align-self: flex-end;
+  height: 54dvh;
+  max-height: 54dvh;
+  border-top: 1px solid var(--border);
+}
+.sheet.tr-half-sheet .sheet-header {
+  padding-top: 12px;
+}

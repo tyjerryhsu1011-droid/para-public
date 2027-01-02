@@ -7,6 +7,7 @@ import { events, state } from '../core/store.js';
 import { icon, ICONS } from '../ui/icons.js';
 import { mountTagChipPicker } from '../ui/tag_chip_picker.js';
 import { toast } from '../ui/toast.js';
+import { openDuplicatesSubmodal } from './duplicates_sheet.js';
 
 let downloadPollTimer = null;
 let lastCompletedJobsKey = '';
@@ -59,9 +60,11 @@ export function getDownloadBadgeHtml() {
 
 export function updateDownloadBadges() {
   const html = getDownloadBadgeHtml();
-  dom.bottomBar.querySelectorAll('[data-dl-badge-slot]').forEach((slot) => {
-    slot.innerHTML = html;
-  });
+  for (const root of [dom.topbar, dom.bottomBar]) {
+    root?.querySelectorAll('[data-dl-badge-slot]').forEach((slot) => {
+      slot.innerHTML = html;
+    });
+  }
 }
 
 export async function syncDownloadStatusQuietly(forcePoll = false) {
@@ -147,6 +150,7 @@ export function openDownloadsSheet({ onOpenMedia = null } = {}) {
           <div class="ts-subtitle" id="dl-count-sub">點項目可展開完整連結、複製或直接看圖</div>
         </div>
         <div style="display:flex;align-items:center;gap:4px;flex-shrink:0">
+          <button type="button" class="btn btn-secondary btn-sm" id="dl-open-dedup-btn">查重</button>
           <button type="button" class="btn btn-ghost btn-sm" id="dl-clear-btn">清除紀錄</button>
           <button type="button" class="icon-btn" data-close-modal aria-label="關閉">${ICONS.close}</button>
         </div>
@@ -208,6 +212,10 @@ export function openDownloadsSheet({ onOpenMedia = null } = {}) {
       });
       loadDownloadsPage({ append: false });
     });
+  });
+
+  dom.modalRoot.querySelector('#dl-open-dedup-btn')?.addEventListener('click', () => {
+    openDuplicatesSubmodal({ useSubmodal: true, onOpenMedia: dlView.onOpenMedia });
   });
 
   dom.modalRoot.querySelector('#dl-clear-btn').addEventListener('click', async () => {
@@ -306,7 +314,13 @@ function renderDownloadsList() {
   const statusMeta = (job) => {
     if (job.status === 'queued') return { cls: 'status-queued', label: '排隊中' };
     if (job.status === 'downloading') return { cls: 'status-running', label: '下載中' };
-    if (job.status === 'done') return { cls: 'status-done', label: `完成 ${job.saved_count || 0} 項` };
+    if (job.status === 'done') {
+      const saved = Number(job.saved_count || 0);
+      const dup = Number(job.skipped_duplicates || 0);
+      if (saved === 0 && dup > 0) return { cls: 'status-done', label: `重複略過 ${dup} 項` };
+      if (dup > 0) return { cls: 'status-done', label: `完成 ${saved} · 略過重複 ${dup}` };
+      return { cls: 'status-done', label: `完成 ${saved} 項` };
+    }
     return { cls: 'status-failed', label: '失敗' };
   };
 

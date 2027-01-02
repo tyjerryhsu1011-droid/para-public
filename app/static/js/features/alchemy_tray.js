@@ -1,14 +1,22 @@
-// 詞條控制列：單列詞條開關、隨機3、清空、篇幅循環與詞條池
+// 詞條控制列：單列詞條開關、清空、篇幅循環與詞條池
 
 import { escapeHtml } from '../api.js';
 
-export const ALCHEMY_LENGTHS = [
+const ALCHEMY_LENGTHS = [
   { key: 'short', label: '精簡' },
   { key: 'medium', label: '標準' },
   { key: 'long', label: '詳細' },
 ];
 
-export function nextAlchemyLength(curKey) {
+const ALCHEMY_WORD_LIMITS = [0, 150, 300, 500, 800, 1200];
+
+function nextAlchemyWordLimit(curVal) {
+  const n = Number(curVal) || 0;
+  const idx = ALCHEMY_WORD_LIMITS.indexOf(n);
+  return ALCHEMY_WORD_LIMITS[(idx + 1 + ALCHEMY_WORD_LIMITS.length) % ALCHEMY_WORD_LIMITS.length];
+}
+
+function nextAlchemyLength(curKey) {
   const idx = ALCHEMY_LENGTHS.findIndex((x) => x.key === curKey);
   return ALCHEMY_LENGTHS[(idx + 1 + ALCHEMY_LENGTHS.length) % ALCHEMY_LENGTHS.length];
 }
@@ -20,13 +28,13 @@ export function shortModelLabel(name) {
   return parts.length > 1 ? parts[parts.length - 1] : clean;
 }
 
-export function isSelectableAlchemyTag(tag) {
+function isSelectableAlchemyTag(tag) {
   if (!tag || !tag.id || tag.id === '__untagged__') return false;
   if (tag.is_format_tag || tag.ai_skip_media) return false;
   return true;
 }
 
-export function hasTagRuleText(tag) {
+function hasTagRuleText(tag) {
   return Boolean(
     String(tag?.ai_rule_include || '').trim()
     || String(tag?.ai_prompt || '').trim()
@@ -34,7 +42,7 @@ export function hasTagRuleText(tag) {
   );
 }
 
-export function getSortedAlchemyTags(rawTags) {
+function getSortedAlchemyTags(rawTags) {
   return (Array.isArray(rawTags) ? rawTags : [])
     .filter(isSelectableAlchemyTag)
     .sort((a, b) => {
@@ -75,6 +83,7 @@ export function renderAlchemyTrayView({
     return hay.includes(q);
   });
   const curLen = ALCHEMY_LENGTHS.find((x) => x.key === sess.alchemyLength) || ALCHEMY_LENGTHS[1];
+  const curWordLimit = Number(sess.alchemyWordLimit) || 0;
 
   tray.innerHTML = `
     <div class="aic-alchemy-bar">
@@ -84,10 +93,12 @@ export function renderAlchemyTrayView({
           <span>詞條(${selectedObjs.length})</span>
           ${sess.tagPoolOpen ? icons.chevronUp : icons.chevronDown}
         </button>
-        <button type="button" class="aic-mini-pill-btn" id="aic-random-tags">隨機3</button>
         ${selectedObjs.length > 0 ? `<button type="button" class="aic-mini-pill-btn is-muted" id="aic-clear-tags">清空</button>` : ''}
       </div>
-      <button type="button" class="aic-mini-pill-btn ${curLen.key !== 'medium' ? 'is-accent' : ''}" id="aic-cycle-len">${escapeHtml(curLen.label)}</button>
+      <div class="aic-alchemy-bar-right">
+        <button type="button" class="aic-mini-pill-btn ${curLen.key !== 'medium' ? 'is-accent' : ''}" id="aic-cycle-len" title="切換思考與預設篇幅">${escapeHtml(curLen.label)}</button>
+        <button type="button" class="aic-mini-pill-btn ${curWordLimit > 0 ? 'is-accent' : ''}" id="aic-cycle-word-limit" title="軟性字數限制（點擊循環）">${curWordLimit > 0 ? `≈${curWordLimit}字` : '字數'}</button>
+      </div>
     </div>
 
     ${selectedObjs.length > 0 ? `
@@ -134,22 +145,6 @@ export function renderAlchemyTrayView({
     onTrayChanged?.();
   });
 
-  tray.querySelector('#aic-random-tags')?.addEventListener('click', () => {
-    const pool = allTags.filter(hasTagRuleText);
-    const src = pool.length >= 3 ? pool : allTags;
-    if (src.length === 0) {
-      toast('尚無可用詞條', true);
-      return;
-    }
-    const copy = [...src];
-    for (let i = copy.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    sess.selectedTagIds = copy.slice(0, Math.min(3, copy.length)).map((t) => t.id);
-    onTrayChanged?.();
-  });
-
   tray.querySelector('#aic-clear-tags')?.addEventListener('click', () => {
     sess.selectedTagIds = [];
     onTrayChanged?.();
@@ -158,6 +153,11 @@ export function renderAlchemyTrayView({
   tray.querySelector('#aic-cycle-len')?.addEventListener('click', () => {
     const next = nextAlchemyLength(sess.alchemyLength);
     sess.alchemyLength = next.key;
+    onTrayChanged?.();
+  });
+
+  tray.querySelector('#aic-cycle-word-limit')?.addEventListener('click', () => {
+    sess.alchemyWordLimit = nextAlchemyWordLimit(sess.alchemyWordLimit);
     onTrayChanged?.();
   });
 

@@ -11,12 +11,16 @@ import {
 import { openLibraryMediaPickerModal } from './features/ai_media_picker.js';
 import { openAiTuningModal } from './features/ai_tuning_modal.js';
 import {
+  createDefaultEngine,
+  normalizeEngine,
+  rollInitialState,
+} from './features/ai_engine/engine_core.js';
+import { parseEngineImportFromMessage } from './features/ai_engine/engine_parser.js';
+import {
   getSelectedAlchemyTagObjects,
   renderAlchemyTrayView,
   shortModelLabel,
 } from './features/alchemy_tray.js';
-import { createEmptyEngineConfig, initEngineState, normalizeEngineConfig } from './features/ai_engine/engine_core.js';
-import { extractInteractiveSetupFromReply } from './features/ai_engine/engine_import.js';
 import { bindMarkdownCopyButtons, renderMarkdown } from './ui/markdown.js';
 
 const MAX_RENDERED_TURNS = 30;
@@ -58,7 +62,102 @@ export function createAiChatController({
   let nextMsgId = 1;
   let openToken = 0;
   let defaultStoryPromptCache = '';
+  let presetsCache = [];
   const ephemeralUrls = new Set();
+
+  function normPromptText(v) {
+    return String(v || '').replace(/\r\n/g, '\n').trim();
+  }
+
+  function resolvePresetLabel(promptText) {
+    const cur = normPromptText(promptText);
+    if (!cur) return '無模板';
+    const hit = presetsCache.find((p) => normPromptText(p.prompt || p.system_prompt || p.content) === cur);
+    if (hit) return String(hit.name || hit.label || '模板');
+    if (defaultStoryPromptCache && cur === normPromptText(defaultStoryPromptCache)) return '系統預設';
+    return '自訂指令';
+  }
+
+  function syncPresetBadge(sess) {
+    if (!hostEl || !sess || mountedKey !== sess.key) return;
+    const btn = hostEl.querySelector('#aic-preset-badge');
+    if (!btn) return;
+    const lbl = resolvePresetLabel(sess.storySystemPrompt);
+    btn.textContent = lbl;
+    btn.title = `目前提示詞模板：${lbl}（點擊快速切換）`;
+  }
+
+  function syncMediaNoteBar(sess) {
+    if (!hostEl || !sess || mountedKey !== sess.key) return;
+    const bar = hostEl.querySelector('#aic-media-note-bar');
+    if (!bar) return;
+    const mid = sess.mediaItem?.id;
+    if (!mid) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    bar.classList.remove('hidden');
+    const curNote = String(sess.mediaItem?.user_note || '');
+    bar.innerHTML = `
+      <input type="text" id="aic-media-note-inp" class="aic-media-note-inp" maxlength="500" value="${escapeHtml(curNote)}" placeholder="寫幾句此圖的看點／形容詞（自動帶入 AI）…">
+    `;
+    const inp = bar.querySelector('#aic-media-note-inp');
+    inp?.addEventListener('change', async () => {
+      const nextNote = String(inp.value || '').trim();
+      if (nextNote === String(sess.mediaItem?.user_note || '')) return;
+      try {
+        const res = await api.updateMediaNote(mid, nextNote);
+        if (sess.mediaItem) sess.mediaItem.user_note = res.user_note;
+        toast('已更新圖片看點備註');
+      } catch (err) {
+        toast(err?.detail || '備註儲存失敗', true);
+      }
+    });
+  }
+
+  function openQuickPresetPicker(sess) {
+    openSubmodalOverlay(`
+      <div class="sheet aic-preset-pick-sheet">
+        <div class="sheet-header">
+          <h2 class="sheet-title">切換提示詞模板</h2>
+          <button type="button" class="icon-btn" id="aic-pp-close" aria-label="關閉">${icons.close}</button>
+        </div>
+        <div class="sheet-body aic-pp-body">
+          ${presetsCache.length === 0
+            ? '<div class="form-hint">尚無自訂模板，可點「模型與指令」新增</div>'
+            : presetsCache.map((p, idx) => {
+                const isCur = normPromptText(p.prompt) === normPromptText(sess.storySystemPrompt);
+                return `
+                  <button type="button" class="action-item aic-pp-item ${isCur ? 'is-active' : ''}" data-pp-idx="${idx}">
+                    <span>${escapeHtml(p.name || p.label || `模板 ${idx + 1}`)}</span>
+                    ${isCur ? `<span class="ico is-sm" aria-hidden="true">${icons.check}</span>` : ''}
+                  </button>
+                `;
+              }).join('')
+          }
+          <button type="button" class="btn btn-secondary btn-sm btn-block" id="aic-pp-open-tune" style="margin-top:10px">編輯／新增模板</button>
+        </div>
+      </div>
+    `);
+    submodalRoot.querySelector('#aic-pp-close')?.addEventListener('click', closeSubmodal);
+    submodalRoot.querySelector('#aic-pp-open-tune')?.addEventListener('click', () => {
+      closeSubmodal();
+      openTuning(sess);
+    });
+    submodalRoot.querySelectorAll('[data-pp-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hit = presetsCache[Number(btn.dataset.ppIdx)];
+        if (!hit) return;
+        sess.storySystemPrompt = String(hit.prompt || hit.system_prompt || hit.content || '');
+        sess.storyPromptDirty = true;
+        applySessionEngine(sess, hit.engine);
+        syncPresetBadge(sess);
+        closeSubmodal();
+        toast(`已套用模板：${hit.name || ''}`);
+      });
+    });
+  }
 
   function getDefaultPrompt() {
     const st = typeof getAiStatus === 'function' ? getAiStatus() : null;
@@ -126,13 +225,15 @@ export function createAiChatController({
         tagQuery: '',
         onlyRuledTags: false,
         alchemyLength: 'medium',
+        alchemyWordLimit: 0,
         includeWdHints: true,
         carryHistory: true,
         storySystemPrompt: getSavedPrompt(),
         storyPromptDirty: false,
-        engineConfig: createEmptyEngineConfig(),
-        engineState: null,
-        enginePhase: '',
+        engine: createDefaultEngine(),
+        engineState: {},
+        engineChanges: {},
+        engineEnded: false,
         revealSecrets: false,
         streaming: false,
         activeAbort: null,
@@ -147,10 +248,6 @@ export function createAiChatController({
       sess.mediaItem = mediaItem;
     }
     return sess;
-  }
-
-  function getMountedSession() {
-    return mountedKey ? sessions.get(mountedKey) || null : null;
   }
 
   function getOtherStreamingSession(excludeKey) {
@@ -177,20 +274,6 @@ export function createAiChatController({
     }
     sess.streaming = false;
     if (cancelServer && jid) cancelServerStreamJob(jid);
-    notifyState();
-  }
-
-  function abortStreaming() {
-    for (const s of sessions.values()) stopSessionStream(s);
-  }
-
-  function reset() {
-    openToken += 1;
-    abortStreaming();
-    sessions.clear();
-    mountedKey = null;
-    hostEl = null;
-    revokeAllEphemeralUrls();
     notifyState();
   }
 
@@ -274,63 +357,158 @@ export function createAiChatController({
 
   function renderEngineBar(sess) {
     if (!hostEl || mountedKey !== sess.key) return;
-    const bar = hostEl.querySelector('#aic-engine-bar');
     const restartBtn = hostEl.querySelector('#aic-restart-game-btn');
-    const eng = sess.engineConfig;
-    const active = Boolean(eng && eng.enabled && Array.isArray(eng.vars) && eng.vars.length > 0);
-    if (restartBtn) restartBtn.classList.toggle('hidden', !active);
+    const bar = hostEl.querySelector('#aic-engine-bar');
+    const eng = normalizeEngine(sess.engine);
+    if (restartBtn) {
+      restartBtn.classList.toggle('hidden', !eng.enabled);
+      restartBtn.disabled = Boolean(sess.streaming);
+    }
     if (!bar) return;
-    if (!active) {
+    if (!eng.enabled) {
       bar.classList.add('hidden');
       bar.innerHTML = '';
       return;
     }
-    if (!sess.engineState) sess.engineState = initEngineState(eng);
-    const st = sess.engineState;
-    const hasSecret = eng.vars.some((v) => v.secret);
-    const showSecret = Boolean(sess.revealSecrets || st.ended);
-    const phaseLabelMap = { thought: '思考檢查中…', state: '更新狀態中…', reply: '撰寫回覆中…' };
-    const phaseHtml = (sess.streaming && phaseLabelMap[sess.enginePhase])
-      ? `<span class="aic-eng-phase">${escapeHtml(phaseLabelMap[sess.enginePhase])}</span>`
-      : '';
+    bar.classList.remove('hidden');
+    const publicVars = eng.vars.filter((v) => !v.secret);
+    const secretVars = eng.vars.filter((v) => v.secret);
+    const st = sess.engineState || {};
+    const chgs = sess.engineChanges || {};
 
-    const itemsHtml = eng.vars.map((v) => {
-      if (v.secret && !showSecret) {
-        return `<span class="aic-eng-chip is-secret"><span class="aic-eng-lbl">${escapeHtml(v.label)}</span><strong>???</strong></span>`;
-      }
-      const val = st.values?.[v.key] ?? '';
-      const d = st.deltas?.[v.key];
-      const deltaHtml = (d !== undefined && d !== 0)
-        ? `<span class="aic-eng-delta ${d > 0 ? 'is-pos' : 'is-neg'}">${d > 0 ? `+${d}` : d}</span>`
+    const renderVarPill = (v, isSecret = false) => {
+      const val = st[v.key] ?? v.initial ?? '';
+      const chg = chgs[v.key];
+      const deltaNum = chg && typeof chg.delta === 'number' && chg.delta !== 0 ? chg.delta : 0;
+      const deltaHtml = deltaNum
+        ? `<em class="aic-eng-delta ${deltaNum > 0 ? 'is-pos' : 'is-neg'}">${deltaNum > 0 ? '+' : ''}${deltaNum}</em>`
         : '';
       if (v.type === 'meter') {
-        const mn = Number(v.min ?? 0);
-        const mx = Number(v.max ?? 100);
-        const pct = mx > mn ? Math.max(0, Math.min(100, Math.round(((Number(val) - mn) / (mx - mn)) * 100))) : 0;
+        const min = Number(v.min ?? 0);
+        const max = Number(v.max ?? 100);
+        const span = Math.max(1, max - min);
+        const pct = Math.max(0, Math.min(100, Math.round(((Number(val) - min) / span) * 100)));
         return `
-          <span class="aic-eng-chip is-meter">
-            <span class="aic-eng-lbl">${escapeHtml(v.label)}</span>
-            <span class="aic-eng-meter"><span class="aic-eng-meter-fill" style="width:${pct}%"></span></span>
-            <strong>${escapeHtml(String(val))}</strong>${deltaHtml}
-          </span>
+          <div class="aic-eng-pill is-meter${isSecret ? ' is-secret' : ''}">
+            <div class="aic-eng-pill-top">
+              <span class="aic-eng-lbl">${isSecret ? '絕密·' : ''}${escapeHtml(v.label)}</span>
+              <span class="aic-eng-val">${escapeHtml(String(val))}/${escapeHtml(String(max))}${deltaHtml}</span>
+            </div>
+            <div class="aic-eng-track"><div class="aic-eng-fill" style="width:${pct}%"></div></div>
+          </div>
         `;
       }
-      return `<span class="aic-eng-chip"><span class="aic-eng-lbl">${escapeHtml(v.label)}</span><strong>${escapeHtml(String(val))}</strong>${deltaHtml}</span>`;
-    }).join('');
+      return `
+        <div class="aic-eng-pill${isSecret ? ' is-secret' : ''}">
+          <span class="aic-eng-lbl">${isSecret ? '絕密·' : ''}${escapeHtml(v.label)}</span>
+          <span class="aic-eng-val">${escapeHtml(String(val))}${deltaHtml}</span>
+        </div>
+      `;
+    };
 
-    bar.classList.remove('hidden');
+    const pills = publicVars.map((v) => renderVarPill(v, false));
+    if (sess.revealSecrets) {
+      for (const sv of secretVars) pills.push(renderVarPill(sv, true));
+    }
+    if (pills.length === 0) {
+      pills.push('<div class="aic-eng-pill"><span class="aic-eng-lbl">互動引擎</span><span class="aic-eng-val">思維小抄已啟用</span></div>');
+    }
+
     bar.innerHTML = `
-      <div class="aic-eng-items">${itemsHtml}${st.ended && st.end_status ? `<span class="aic-eng-ended">${escapeHtml(st.end_status)}</span>` : ''}${phaseHtml}</div>
-      ${hasSecret ? `<button type="button" class="aic-eng-secret-btn" id="aic-toggle-secret">${showSecret ? '隱藏絕密' : '揭曉絕密'}</button>` : ''}
+      <div class="aic-eng-pills">
+        ${pills.join('')}
+        ${sess.engineEnded ? '<span class="aic-eng-ended-pill">已結算</span>' : ''}
+        ${secretVars.length > 0 ? `
+          <button type="button" class="aic-eng-secret-btn ${sess.revealSecrets ? 'is-open' : ''}" id="aic-toggle-secrets" title="${sess.revealSecrets ? '隱藏絕密數值' : '揭曉絕密數值'}">
+            ${sess.revealSecrets ? icons.eyeOff : icons.eye}
+            <span>${sess.revealSecrets ? '隱藏絕密' : '揭曉絕密'}</span>
+          </button>
+        ` : ''}
+      </div>
     `;
-    bar.querySelector('#aic-toggle-secret')?.addEventListener('click', () => {
+
+    bar.querySelector('#aic-toggle-secrets')?.addEventListener('click', () => {
       sess.revealSecrets = !sess.revealSecrets;
       renderEngineBar(sess);
     });
   }
 
+  function applySessionEngine(sess, nextEngine) {
+    const prev = normalizeEngine(sess.engine);
+    const next = normalizeEngine(nextEngine);
+    const prevKeys = prev.vars.map((v) => `${v.key}:${v.type}:${v.initial}:${v.random_min ?? ''}:${v.random_max ?? ''}`).join('|');
+    const nextKeys = next.vars.map((v) => `${v.key}:${v.type}:${v.initial}:${v.random_min ?? ''}:${v.random_max ?? ''}`).join('|');
+    sess.engine = next;
+    if (next.enabled && (!prev.enabled || prevKeys !== nextKeys || Object.keys(sess.engineState || {}).length === 0)) {
+      sess.engineState = rollInitialState(next);
+      sess.engineChanges = {};
+      sess.engineEnded = false;
+      sess.revealSecrets = false;
+    } else if (!next.enabled) {
+      sess.engineState = {};
+      sess.engineChanges = {};
+      sess.engineEnded = false;
+      sess.revealSecrets = false;
+    }
+    renderEngineBar(sess);
+  }
+
+  function getMsgParsedImport(msg) {
+    if (!msg || msg.role !== 'assistant' || msg.streaming || msg.error || !msg.content) return null;
+    if (msg._importCacheText === msg.content) return msg._importCacheVal;
+    msg._importCacheText = msg.content;
+    msg._importCacheVal = parseEngineImportFromMessage(msg.content);
+    return msg._importCacheVal;
+  }
+
+  function openTuning(sess, { importedConfig = null } = {}) {
+    openAiTuningModal({
+      sess,
+      importedConfig,
+      onApplyPrompt: (val, nextEngine) => {
+        sess.storySystemPrompt = val;
+        sess.storyPromptDirty = true;
+        if (nextEngine !== undefined) applySessionEngine(sess, nextEngine);
+        syncPresetBadge(sess);
+      },
+      onSavedDefault: async (val, nextEngine) => {
+        if (typeof onSaveSystemPrompt === 'function') {
+          await onSaveSystemPrompt(val, 'story_alchemy');
+        } else {
+          await api.updateAiPrompts({ story_alchemy: val });
+        }
+        sess.storySystemPrompt = val;
+        sess.storyPromptDirty = true;
+        if (nextEngine !== undefined) applySessionEngine(sess, nextEngine);
+        await onRefreshAiStatus?.();
+        api.listAiPresets().then((r) => {
+          presetsCache = Array.isArray(r?.presets) ? r.presets : (Array.isArray(r) ? r : []);
+          syncPresetBadge(sess);
+        }).catch(() => {});
+      },
+      openSubmodalOverlay,
+      closeSubmodal,
+      submodalRoot,
+      icons,
+      toast,
+    });
+  }
+
+  let lastRenderedCodeBlocks = [];
+
   function buildMessagesHtml(sess) {
+    lastRenderedCodeBlocks = [];
     if (sess.history.length === 0) return '';
+
+    const renderMdWithGlobalIdx = (raw) => {
+      const offset = lastRenderedCodeBlocks.length;
+      const { html, codeBlocks } = renderMarkdown(raw, { copyableBlocks: true });
+      if (codeBlocks.length > 0) {
+        lastRenderedCodeBlocks.push(...codeBlocks);
+        return html.replace(/data-md-copy="(\d+)"/g, (_m, n) => `data-md-copy="${offset + Number(n)}"`);
+      }
+      return html;
+    };
 
     return sess.history.slice(-MAX_RENDERED_TURNS).map((msg) => {
       const isUser = msg.role === 'user';
@@ -353,36 +531,32 @@ export function createAiChatController({
         `;
       }
 
+      const phaseLabel = msg.enginePhase === 'updating'
+        ? '更新狀態…'
+        : (msg.enginePhase === 'thinking' ? '推演中…' : '');
       const bodyHtml = msg.content
-        ? renderMarkdown(msg.content)
-        : (msg.streaming ? PULSE_HTML : '');
+        ? renderMdWithGlobalIdx(msg.content)
+        : (msg.streaming
+          ? (phaseLabel ? `<div class="aic-phase-hint">${PULSE_HTML}<span>${phaseLabel}</span></div>` : PULSE_HTML)
+          : '');
 
-      const hasThought = Boolean(msg.thought && String(msg.thought).trim());
-      const thoughtHtml = (hasThought && msg.thoughtOpen)
-        ? `<div class="ai-thought-box">${renderMarkdown(msg.thought)}</div>`
+      const hasThought = Boolean(msg.thought && msg.thought.trim());
+      const thoughtBoxHtml = (hasThought && msg.thoughtOpen)
+        ? `<div class="aic-thought-box md-content">${renderMdWithGlobalIdx(msg.thought)}</div>`
         : '';
 
       const showActions = Boolean(msg.content && !msg.streaming && !msg.error);
-      let importSetup = null;
-      if (showActions) {
-        const len = msg.content.length;
-        if (msg._importCacheLen !== len) {
-          msg._importCacheLen = len;
-          msg._importCache = extractInteractiveSetupFromReply(msg.content);
-        }
-        importSetup = msg._importCache;
-      }
+      const parsedImport = showActions ? getMsgParsedImport(msg) : null;
       return `
         <div class="ai-msg is-ai${msg.error ? ' is-error' : ''}" data-msg-id="${msg.id}">
           <div class="ai-bubble is-ai">
-            ${thoughtHtml}
-            <div class="ai-msg-body">${bodyHtml}${msg.streaming && msg.content ? '<span class="ai-cursor" aria-hidden="true"></span>' : ''}</div>
+            ${thoughtBoxHtml}
+            <div class="ai-msg-body md-content">${bodyHtml}${msg.streaming && msg.content ? '<span class="ai-cursor" aria-hidden="true"></span>' : ''}</div>
             ${showActions ? `
               <div class="ai-msg-actions">
-                ${importSetup ? `<button type="button" class="ai-msg-act-btn is-import" data-import-engine="${msg.id}">匯入互動設定</button>` : ''}
-                ${hasThought ? `<button type="button" class="ai-msg-act-btn${msg.thoughtOpen ? ' is-active' : ''}" data-thought-msg="${msg.id}">小抄</button>` : ''}
+                ${hasThought ? `<button type="button" class="ai-msg-act-btn aic-thought-btn${msg.thoughtOpen ? ' is-open' : ''}" data-toggle-thought="${msg.id}">小抄</button>` : ''}
+                ${parsedImport ? `<button type="button" class="ai-msg-act-btn aic-import-eng-btn" data-import-engine="${msg.id}">匯入互動設定</button>` : ''}
                 <button type="button" class="ai-msg-act-btn" data-copy-msg="${msg.id}">複製</button>
-                <button type="button" class="ai-msg-act-btn" data-edit-fs-msg="${msg.id}">編輯存範本</button>
                 <button type="button" class="ai-msg-act-btn" data-continue-msg="${msg.id}">續寫</button>
               </div>
             ` : ''}
@@ -435,16 +609,36 @@ export function createAiChatController({
       syncBackgroundLayer(sess);
       return;
     }
+    const att = sess.pendingAttachment;
+    const fallbackUrl = att?.fallbackUrl || sess.bgPreviewUrl || '';
+    const imgSrc = att?.previewUrl || fallbackUrl;
+    if (!att || !imgSrc) {
+      sess.pendingAttachment = null;
+      slot.innerHTML = '';
+      slot.classList.add('hidden');
+      syncBackgroundLayer(sess);
+      return;
+    }
     slot.classList.remove('hidden');
     slot.innerHTML = `
       <div class="ai-attach-chip is-mini">
-        <img class="ai-attach-thumb is-mini" src="${escapeHtml(sess.pendingAttachment.previewUrl)}" alt="">
+        <img class="ai-attach-thumb is-mini" src="${escapeHtml(imgSrc)}" alt="">
         <button type="button" class="icon-btn ai-attach-rm is-mini" id="aic-attach-remove" aria-label="移除">${icons.close}</button>
       </div>
     `;
+    const thumbImg = slot.querySelector('.ai-attach-thumb');
+    if (thumbImg && fallbackUrl) {
+      thumbImg.addEventListener('error', () => {
+        if (thumbImg.dataset.fbApplied) return;
+        thumbImg.dataset.fbApplied = '1';
+        thumbImg.src = fallbackUrl;
+      }, { once: true });
+    }
     slot.querySelector('#aic-attach-remove')?.addEventListener('click', () => {
       sess.pendingAttachment = null;
       sess.bgPreviewUrl = '';
+      if (sess.history.length === 0) sess.mediaItem = null;
+      syncMediaNoteBar(sess);
       renderAttachmentBar(sess);
       syncComposerControls(sess);
     });
@@ -473,6 +667,8 @@ export function createAiChatController({
     }
     const modelSel = hostEl.querySelector('#aic-model-select');
     if (modelSel) modelSel.disabled = sess.streaming;
+    const restartBtn = hostEl.querySelector('#aic-restart-game-btn');
+    if (restartBtn) restartBtn.disabled = sess.streaming;
     renderBgBanner(sess);
   }
 
@@ -482,112 +678,13 @@ export function createAiChatController({
     if (!listEl) return;
     const nearBottom = forceScrollBottom || (listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 96);
     listEl.innerHTML = buildMessagesHtml(sess);
+    bindMarkdownCopyButtons(listEl, lastRenderedCodeBlocks, { toast });
     bindMessageButtons(sess, listEl);
-    bindMarkdownCopyButtons(listEl, toast);
     if (nearBottom) listEl.scrollTop = listEl.scrollHeight;
-    renderEngineBar(sess);
     syncComposerControls(sess);
   }
 
-  function openEditFewShotModal(sess, msg) {
-    openSubmodalOverlay(`
-      <div class="sheet aic-edit-fs-sheet">
-        <div class="sheet-header">
-          <h2 class="sheet-title">編輯存範本</h2>
-          <button type="button" class="icon-btn" id="aic-fs-close" aria-label="關閉">${icons.close}</button>
-        </div>
-        <div class="sheet-body aic-edit-fs-body">
-          <textarea id="aic-fs-ta" class="textarea aic-edit-fs-ta" rows="12" maxlength="6000">${escapeHtml(msg.content || '')}</textarea>
-        </div>
-        <div class="sheet-footer aic-edit-fs-footer">
-          <button type="button" class="btn btn-ghost btn-sm" id="aic-fs-cancel">取消</button>
-          <button type="button" class="btn btn-primary btn-sm" id="aic-fs-save">存為範本</button>
-        </div>
-      </div>
-    `);
-    submodalRoot.querySelector('#aic-fs-close')?.addEventListener('click', closeSubmodal);
-    submodalRoot.querySelector('#aic-fs-cancel')?.addEventListener('click', closeSubmodal);
-    submodalRoot.querySelector('#aic-fs-save')?.addEventListener('click', async (e) => {
-      const ta = submodalRoot.querySelector('#aic-fs-ta');
-      const edited = (ta?.value || '').trim();
-      if (!edited) {
-        toast('內容為空', true);
-        return;
-      }
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try {
-        await api.appendWritingFewShot(edited);
-        msg.content = edited;
-        await onRefreshAiStatus?.();
-        renderMessages(sess, false);
-        closeSubmodal();
-        toast('已存為範本');
-      } catch (err) {
-        toast(err?.detail || '儲存失敗', true);
-        if (btn.isConnected) btn.disabled = false;
-      }
-    });
-  }
-
-  function openTuningWith(sess, importedSetup = null) {
-    openAiTuningModal({
-      sess,
-      availableModels: getAvailableModels(),
-      activeModel: getActiveWriterModel(),
-      importedSetup,
-      onModelChange: switchWriterModel,
-      onApplyPrompt: (val, nextEngine = null) => {
-        sess.storySystemPrompt = val;
-        sess.storyPromptDirty = true;
-        if (nextEngine && typeof nextEngine === 'object') {
-          sess.engineConfig = normalizeEngineConfig(nextEngine);
-          sess.engineState = sess.engineConfig.enabled ? initEngineState(sess.engineConfig) : null;
-          sess.revealSecrets = false;
-          renderEngineBar(sess);
-        }
-      },
-      onSavedDefault: async (val) => {
-        if (typeof onSaveSystemPrompt === 'function') {
-          await onSaveSystemPrompt(val, 'story_alchemy');
-        } else {
-          await api.updateAiPrompts({ story_alchemy: val });
-        }
-        sess.storySystemPrompt = val;
-        sess.storyPromptDirty = true;
-        await onRefreshAiStatus?.();
-      },
-      openSubmodalOverlay,
-      closeSubmodal,
-      submodalRoot,
-      icons,
-      toast,
-    });
-  }
-
   function bindMessageButtons(sess, listEl) {
-    listEl.querySelectorAll('[data-import-engine]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const msg = sess.history.find((m) => String(m.id) === btn.dataset.importEngine);
-        const setup = msg?._importCache || (msg?.content ? extractInteractiveSetupFromReply(msg.content) : null);
-        if (!setup) {
-          toast('找不到可匯入的互動設定', true);
-          return;
-        }
-        openTuningWith(sess, setup);
-        toast(`已匯入 ${setup.engine.vars.length} 個變數，確認後可套用或另存預設`);
-      });
-    });
-
-    listEl.querySelectorAll('[data-thought-msg]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const msg = sess.history.find((m) => String(m.id) === btn.dataset.thoughtMsg);
-        if (!msg) return;
-        msg.thoughtOpen = !msg.thoughtOpen;
-        renderMessages(sess, false);
-      });
-    });
-
     listEl.querySelectorAll('[data-copy-msg]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const msg = sess.history.find((m) => String(m.id) === btn.dataset.copyMsg);
@@ -607,10 +704,24 @@ export function createAiChatController({
       });
     });
 
-    listEl.querySelectorAll('[data-edit-fs-msg]').forEach((btn) => {
+    listEl.querySelectorAll('[data-toggle-thought]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const msg = sess.history.find((m) => String(m.id) === btn.dataset.editFsMsg);
-        if (msg?.content) openEditFewShotModal(sess, msg);
+        const msg = sess.history.find((m) => String(m.id) === btn.dataset.toggleThought);
+        if (!msg) return;
+        msg.thoughtOpen = !msg.thoughtOpen;
+        renderMessages(sess, false);
+      });
+    });
+
+    listEl.querySelectorAll('[data-import-engine]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const msg = sess.history.find((m) => String(m.id) === btn.dataset.importEngine);
+        const parsed = getMsgParsedImport(msg);
+        if (!parsed) {
+          toast('無法解析互動設定', true);
+          return;
+        }
+        openTuning(sess, { importedConfig: parsed });
       });
     });
   }
@@ -657,21 +768,31 @@ export function createAiChatController({
           } else if (ev.type === 'status') {
             bumpActivity?.();
           } else if (ev.type === 'engine_phase') {
-            sess.enginePhase = String(ev.phase || '');
-            renderEngineBar(sess);
+            aiMsg.enginePhase = ev.phase || '';
+            renderMessages(sess, false);
             bumpActivity?.();
           } else if (ev.type === 'thought') {
             aiMsg.thought = String(ev.text || '');
+            renderMessages(sess, false);
             bumpActivity?.();
-          } else if (ev.type === 'state' && ev.state && typeof ev.state === 'object') {
-            sess.engineState = ev.state;
-            renderEngineBar(sess);
+          } else if (ev.type === 'state') {
+            if (ev.state && typeof ev.state === 'object') {
+              sess.engineState = { ...(sess.engineState || {}), ...ev.state };
+              sess.engineChanges = ev.changes && typeof ev.changes === 'object' ? ev.changes : {};
+              if (ev.ended) {
+                sess.engineEnded = true;
+                sess.revealSecrets = true;
+              }
+              renderEngineBar(sess);
+            }
             bumpActivity?.();
           } else if (ev.type === 'delta') {
+            aiMsg.enginePhase = '';
             aiMsg.content += ev.text || '';
             renderMessages(sess, false);
             bumpActivity?.();
           } else if (ev.type === 'replace') {
+            aiMsg.enginePhase = '';
             aiMsg.content = ev.text || '';
             if (ev.notice) toast(ev.notice);
             renderMessages(sess, false);
@@ -758,11 +879,12 @@ export function createAiChatController({
           content: recent.text || '',
           thought: recent.thought || '',
           thoughtOpen: false,
+          enginePhase: '',
           streaming: recent.status === 'running',
           error: recent.status === 'error',
         };
-        if (recent.engine_state && typeof recent.engine_state === 'object') {
-          sess.engineState = recent.engine_state;
+        if (recent.engine_state && typeof recent.engine_state === 'object' && sess.engine?.enabled) {
+          sess.engineState = { ...sess.engineState, ...recent.engine_state };
         }
         sess.history.push(aiMsg);
         if (recent.status === 'running') {
@@ -830,6 +952,9 @@ export function createAiChatController({
       id: nextMsgId++,
       role: 'assistant',
       content: '',
+      thought: '',
+      thoughtOpen: false,
+      enginePhase: '',
       streaming: true,
       error: false,
     };
@@ -846,57 +971,59 @@ export function createAiChatController({
     notifyState();
     bumpActivity?.();
 
-    const engActive = Boolean(sess.engineConfig?.enabled);
-    if (engActive && !sess.engineState) sess.engineState = initEngineState(sess.engineConfig);
-    sess.enginePhase = '';
-
-    await runStreamIntoMessage(sess, aiMsg, '/api/ai/story/stream', {
+    const reqPayload = {
       messages: apiMessages,
       tag_ids: sess.selectedTagIds,
       length: sess.alchemyLength,
+      word_limit: Number(sess.alchemyWordLimit) > 0 ? Number(sess.alchemyWordLimit) : null,
       include_wd_hints: sess.includeWdHints,
       system_prompt: sess.storySystemPrompt,
-      media_id: att?.kind === 'media' ? att.mediaId : null,
+      media_id: sess.mediaItem?.id || (att?.kind === 'media' ? att.mediaId : null),
       image_base64: att?.kind === 'upload' ? att.dataUrl : null,
-      engine: engActive ? sess.engineConfig : null,
-      engine_state: engActive ? sess.engineState : null,
-    });
+    };
+    if (sess.engine?.enabled) {
+      reqPayload.engine = sess.engine;
+      reqPayload.engine_state = sess.engineState || {};
+    }
+    await runStreamIntoMessage(sess, aiMsg, '/api/ai/story/stream', reqPayload);
   }
 
   async function attachMediaItemThumb(sess, mediaItem) {
-    let thumbSrc = mediaItem.thumb_url || '';
-    if (thumbSrc && typeof fetchPrivateThumb === 'function') {
-      try {
-        const blobUrl = await fetchPrivateThumb(thumbSrc);
-        if (blobUrl) thumbSrc = trackObjectUrl(blobUrl);
-      } catch { /* 回退原路徑 */ }
-    }
+    if (!mediaItem?.id) return;
     // 背景採用清晰原圖／清晰封面，避免在全域霧化預覽模式下出現模糊背景
-    let bgSrc = thumbSrc;
-    if (mediaItem.kind === 'image' && mediaItem.stream_url) {
-      bgSrc = mediaItem.stream_url;
-    } else if (mediaItem.thumb_url) {
-      const clearThumb = `${mediaItem.thumb_url}${mediaItem.thumb_url.includes('?') ? '&' : '?'}mode=clear`;
-      bgSrc = clearThumb;
+    const clearThumbUrl = mediaItem.thumb_url
+      ? `${mediaItem.thumb_url}${mediaItem.thumb_url.includes('?') ? '&' : '?'}mode=clear`
+      : '';
+    const bgSrc = (mediaItem.kind === 'image' && mediaItem.stream_url)
+      ? mediaItem.stream_url
+      : clearThumbUrl;
+    let thumbSrc = bgSrc || clearThumbUrl;
+    if (mediaItem.thumb_url && typeof fetchPrivateThumb === 'function') {
+      try {
+        // fetchPrivateThumb 回傳全域快取 blob URL，不可納入 ephemeralUrls 避免被 AI reset 誤釋放導致破圖
+        const blobUrl = await fetchPrivateThumb(mediaItem.thumb_url, { forceClear: true });
+        if (blobUrl) thumbSrc = blobUrl;
+      } catch { /* 回退清晰原圖或清晰縮圖 */ }
     }
     sess.pendingAttachment = {
       kind: 'media',
       mediaId: mediaItem.id,
       previewUrl: thumbSrc,
+      fallbackUrl: bgSrc,
     };
-    sess.bgPreviewUrl = bgSrc;
+    sess.bgPreviewUrl = bgSrc || thumbSrc;
   }
 
   // 相容 open({ mediaItem, initialDraft }) 與 open(mediaItem, initialPrompt) 兩種簽名
   async function open(arg1 = {}, arg2 = '') {
     let mediaItem = null;
     let initialDraft = '';
-    if (arg1 && typeof arg1 === 'object' && ('mediaItem' in arg1 || 'initialDraft' in arg1 || 'mode' in arg1)) {
-      mediaItem = arg1.mediaItem || null;
-      initialDraft = arg1.initialDraft || '';
-    } else if (arg1 && typeof arg1 === 'object') {
+    if (arg1 && typeof arg1 === 'object' && arg1.id) {
       mediaItem = arg1;
       initialDraft = typeof arg2 === 'string' ? arg2 : '';
+    } else if (arg1 && typeof arg1 === 'object') {
+      mediaItem = arg1.mediaItem && arg1.mediaItem.id ? arg1.mediaItem : null;
+      initialDraft = arg1.initialDraft || '';
     } else if (typeof arg2 === 'string') {
       initialDraft = arg2;
     }
@@ -917,7 +1044,7 @@ export function createAiChatController({
       sess.storySystemPrompt = getSavedPrompt();
     }
 
-    if (mediaItem && sess.history.length === 0 && !sess.pendingAttachment) {
+    if (mediaItem?.id && sess.history.length === 0 && !sess.pendingAttachment) {
       await attachMediaItemThumb(sess, mediaItem);
       if (myToken !== openToken) return;
     }
@@ -938,18 +1065,20 @@ export function createAiChatController({
           <div class="sheet-header ai-chat-header">
             <div class="ai-chat-title-row">
               <select id="aic-model-select" class="aic-model-select" aria-label="切換模型"></select>
+              <button type="button" class="aic-preset-badge" id="aic-preset-badge" title="目前提示詞模板（點擊快速切換）">${escapeHtml(resolvePresetLabel(sess.storySystemPrompt))}</button>
+              <button type="button" class="icon-btn ai-clear-ctx-btn" id="aic-clear-btn" aria-label="開新對話（清空上下文）" title="開新對話">${icons.newChat}</button>
               <span id="aic-pulse-dot" class="ai-pulse-dot${sess.streaming ? '' : ' hidden'}" aria-hidden="true"></span>
             </div>
             <div class="ai-chat-head-actions">
-              <button type="button" class="icon-btn ai-restart-game-btn${sess.engineConfig?.enabled ? '' : ' hidden'}" id="aic-restart-game-btn" aria-label="重開一局" title="重開一局（清對話並重骰隨機數值）">${icons.refresh}</button>
-              <button type="button" class="icon-btn ai-clear-ctx-btn" id="aic-clear-btn" aria-label="清空對話">${icons.broom}</button>
-              <button type="button" class="icon-btn" id="aic-tuning-btn" aria-label="模型與指令">${icons.more}</button>
+              <button type="button" class="icon-btn aic-restart-btn${sess.engine?.enabled ? '' : ' hidden'}" id="aic-restart-game-btn" aria-label="重開一局" title="重開一局（清空對話並重骰數值）">${icons.refresh}</button>
+              <button type="button" class="icon-btn" id="aic-tuning-btn" aria-label="模型與指令" title="模型與指令">${icons.more}</button>
               <button type="button" class="icon-btn" data-close-modal aria-label="關閉">${icons.close}</button>
             </div>
           </div>
 
-          <div id="aic-engine-bar" class="aic-engine-bar hidden"></div>
           <div id="aic-alchemy-tray" class="aic-alchemy-tray"></div>
+          <div id="aic-media-note-bar" class="aic-media-note-bar hidden"></div>
+          <div id="aic-engine-bar" class="aic-engine-bar hidden"></div>
           <div id="aic-bg-banner" class="ai-bg-banner hidden" style="margin:8px 14px 0"></div>
           <div class="ai-chat-messages" id="aic-messages"></div>
 
@@ -986,10 +1115,21 @@ export function createAiChatController({
     const fileInput = hostEl.querySelector('#aic-file-input');
 
     syncModelSelect();
+    syncPresetBadge(sess);
     renderAlchemyTray(sess);
+    syncMediaNoteBar(sess);
+    renderEngineBar(sess);
     renderAttachmentBar(sess);
     renderMessages(sess, true);
     if (sess.detachedJobId) resumeBackgroundJobs();
+    api.listAiPresets().then((res) => {
+      presetsCache = Array.isArray(res?.presets) ? res.presets : (Array.isArray(res) ? res : []);
+      syncPresetBadge(sess);
+    }).catch(() => {});
+
+    hostEl.querySelector('#aic-preset-badge')?.addEventListener('click', () => {
+      openQuickPresetPicker(sess);
+    });
 
     hostEl.querySelector('#aic-model-select')?.addEventListener('change', async (e) => {
       if (sess.streaming) {
@@ -1007,7 +1147,9 @@ export function createAiChatController({
       }
     });
 
-    hostEl.querySelector('#aic-tuning-btn')?.addEventListener('click', () => openTuningWith(sess, null));
+    hostEl.querySelector('#aic-tuning-btn')?.addEventListener('click', () => {
+      openTuning(sess);
+    });
 
     hostEl.querySelector('#aic-pick-media-btn')?.addEventListener('click', () => {
       openLibraryMediaPickerModal({
@@ -1020,7 +1162,9 @@ export function createAiChatController({
         fetchPrivateThumb,
         icons,
         onPickMedia: async (picked) => {
+          sess.mediaItem = picked;
           await attachMediaItemThumb(sess, picked);
+          syncMediaNoteBar(sess);
           renderAttachmentBar(sess);
           syncComposerControls(sess);
         },
@@ -1037,18 +1181,22 @@ export function createAiChatController({
       if (sess.streaming || sess.detachedJobId) stopSessionStream(sess);
       sess.history = [];
       sess.draftText = '';
-      sess.enginePhase = '';
+      // 重開一局保留目前圖片與看點備註，僅重骰互動數值，與「清空上下文」做出區別
+      sess.engineState = rollInitialState(sess.engine);
+      sess.engineChanges = {};
+      sess.engineEnded = false;
       sess.revealSecrets = false;
-      sess.engineState = sess.engineConfig?.enabled ? initEngineState(sess.engineConfig) : null;
-      clearServerStreamJobs({ kinds: ['story_alchemy', 'chat'] });
+      clearServerStreamJobs({ kinds: ['story_alchemy'] });
       if (inputEl) {
         inputEl.value = '';
         inputEl.style.height = 'auto';
       }
       renderEngineBar(sess);
+      syncMediaNoteBar(sess);
+      renderAttachmentBar(sess);
       renderMessages(sess, true);
       notifyState();
-      toast('已重開一局（隨機數值已重骰）');
+      toast('已重開一局（保留圖片・數值已重骰）');
     });
 
     hostEl.querySelector('#aic-clear-btn')?.addEventListener('click', () => {
@@ -1057,11 +1205,13 @@ export function createAiChatController({
       sess.draftText = '';
       sess.pendingAttachment = null;
       sess.bgPreviewUrl = '';
-      clearServerStreamJobs({ kinds: ['story_alchemy', 'chat'] });
+      sess.mediaItem = null;
+      clearServerStreamJobs({ kinds: ['story_alchemy'] });
       if (inputEl) {
         inputEl.value = '';
         inputEl.style.height = 'auto';
       }
+      syncMediaNoteBar(sess);
       renderAttachmentBar(sess);
       renderMessages(sess, true);
       notifyState();
@@ -1116,12 +1266,9 @@ export function createAiChatController({
 
   return {
     open,
-    reset,
-    abortStreaming,
     resumeBackgroundJobs,
     isAnyStreaming: () => [...sessions.values()].some((s) => s.streaming || Boolean(s.detachedJobId)),
     getSessionBadgeState,
     getStreamingSessionInfo,
-    getMountedSession,
   };
 }

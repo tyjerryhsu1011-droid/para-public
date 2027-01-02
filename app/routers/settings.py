@@ -13,12 +13,13 @@ from pydantic import ValidationError
 
 from urllib.parse import urlparse
 
-from app.config import PROJECT_DIR, resolve_ffmpeg_exe
+from app.config import DEFAULT_WD_MODEL_DIR, PROJECT_DIR, resolve_ffmpeg_exe, resolve_project_path
 from app.deps import get_ai_tagger, get_config, get_media, get_security, require_auth
 from app.infra.fs_utils import safe_unlink
 from app.schemas.models import CookiesContentBody, SettingsPatchBody
 from app.services.ai_prompts import update_custom_prompts
 from app.services.ai_runtime import resolve_ollama_bin, resolve_ollama_models_dir
+from app.services.wd_tagger import detect_tagger_model_spec
 
 router = APIRouter(tags=["settings"], dependencies=[Depends(require_auth)])
 
@@ -84,8 +85,9 @@ def get_settings(request: Request):
         "has_android_apk": apk_path is not None,
         "thumb_preview_mode": str(cfg.get("thumb_preview_mode", "blur")),
         "thumb_blur_level": str(cfg.get("thumb_blur_level", "medium")),
-        "ai_enabled": ai_tagger.auto_enabled,
-        "ai_auto_threshold": ai_tagger.auto_threshold,
+        "download_dedup_enabled": bool(cfg.get("download_dedup_enabled", True)),
+        "ai_enabled": bool(cfg.get("ai_enabled", False)),
+        "ai_auto_threshold": int(cfg.get("ai_auto_threshold", 40)),
         "ai_model": ai_tagger.model_name,
         "ai_expand_model": ai_tagger.expand_model_name,
         "ai_installed_models": ai_tagger.runtime.list_installed_models(vision_only=True),
@@ -94,17 +96,19 @@ def get_settings(request: Request):
         "ai_wd_enabled": ai_tagger.wd_enabled,
         "ai_wd_fast_pass": bool(cfg.get("ai_wd_fast_pass", False)),
         "ai_wd_model_dir": str(cfg.get("ai_wd_model_dir", "") or ""),
-        "ai_wd_threshold": ai_tagger.wd_threshold,
+        "ai_wd_threshold": float(cfg.get("ai_wd_threshold", 0.35)),
         "ai_wd_ready": wd_ready,
+        "ai_wd_engine": ai_tagger.wd_tagger.get_active_engine_info(),
+        "ai_wd_engines": ai_tagger.wd_tagger.list_available_engines(),
         "ai_chat_system_prompt": str(cfg.get("ai_chat_system_prompt", "") or ""),
         "ai_ollama_url": ai_tagger.ollama_url,
         "ai_ollama_bin": str(cfg.get("ai_ollama_bin", "") or ""),
         "ai_ollama_models_dir": str(cfg.get("ai_ollama_models_dir", "") or ""),
         "ai_auto_start_ollama": bool(cfg.get("ai_auto_start_ollama", False)),
-        "ai_confidence_min": ai_tagger.confidence_min,
-        "ai_max_tags_per_item": ai_tagger.max_tags_per_item,
-        "ai_two_stage": ai_tagger.two_stage_enabled,
-        "ai_only_ruled_tags": ai_tagger.only_ruled_tags,
+        "ai_confidence_min": float(cfg.get("ai_confidence_min", 0.75)),
+        "ai_max_tags_per_item": int(cfg.get("ai_max_tags_per_item", 3)),
+        "ai_two_stage": bool(cfg.get("ai_two_stage", True)),
+        "ai_only_ruled_tags": bool(cfg.get("ai_only_ruled_tags", False)),
     }
 
 
@@ -165,6 +169,8 @@ def patch_settings(body: SettingsPatchBody, request: Request):
         if lv not in ("light", "medium", "strong"):
             raise HTTPException(status_code=400, detail="霧化強度僅支援 light / medium / strong")
         patch["thumb_blur_level"] = lv
+    if body.download_dedup_enabled is not None:
+        patch["download_dedup_enabled"] = bool(body.download_dedup_enabled)
     if body.ai_enabled is not None:
         patch["ai_enabled"] = bool(body.ai_enabled)
     if body.ai_auto_threshold is not None:
@@ -214,9 +220,18 @@ def patch_settings(body: SettingsPatchBody, request: Request):
     if body.ai_wd_model_dir is not None:
         if not security.is_local_request(request):
             raise HTTPException(status_code=403, detail="更改 WD 模型資料夾僅限本機操作")
+        ai_tagger = get_ai_tagger(request)
+        if ai_tagger.wd_engine.get_status().get("running"):
+            raise HTTPException(status_code=409, detail="詞條萃取進行中，請先停止後再切換引擎")
         cleaned_wd = _clean_path_str(body.ai_wd_model_dir, "WD 模型資料夾")
-        patch["ai_wd_model_dir"] = cleaned_wd or "./models/wd-eva02-large-tagger-v3"
-        get_ai_tagger(request).wd_tagger.unload()
+        if not cleaned_wd:
+            patch["ai_wd_model_dir"] = DEFAULT_WD_MODEL_DIR
+        else:
+            cand = resolve_project_path(cleaned_wd, DEFAULT_WD_MODEL_DIR)
+            spec = detect_tagger_model_spec(cand)
+            # 若使用者填的是尚待放置模型的白板預設／自訂路徑，仍允許保存但維持未就緒狀態
+            patch["ai_wd_model_dir"] = spec["dir"] if spec else cleaned_wd
+        ai_tagger.wd_tagger.unload()
     if body.ai_auto_start_ollama is not None:
         if not security.is_local_request(request):
             raise HTTPException(status_code=403, detail="更改自動啟動設定僅限本機操作")

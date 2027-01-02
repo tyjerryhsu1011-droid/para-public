@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import re
 import secrets
 from typing import Any
 
-from app.services.ai_game_engine import normalize_engine_config
+from app.services.ai_game_engine import default_engine_config, normalize_engine_config
 
 PROMPT_MASTER_ID = "builtin_prompt_master"
 
@@ -56,14 +55,12 @@ BUILTIN_PROMPT_MASTER: dict[str, Any] = {
     "prompt": _PROMPT_MASTER_SYSTEM_PROMPT,
     "builtin": True,
     "engine": {
-        "enabled": False,
-        "append_format": True,
-        "include_thought": True,
+        **default_engine_config(),
         "end_statuses": [],
-        "vars": [],
     },
 }
 
+# 僅保留系統工具預設（提示詞高手），不含個人文風模板
 DEFAULT_PROMPT_PRESETS: list[dict[str, Any]] = [BUILTIN_PROMPT_MASTER]
 _BUILTIN_PRESET_IDS: set[str] = {p["id"] for p in DEFAULT_PROMPT_PRESETS}
 
@@ -78,7 +75,7 @@ def _compose_preset_prompt(role: str, focus: str) -> str:
 
 
 def list_prompt_presets(config: Any) -> list[dict[str, Any]]:
-    out = [dict(p) for p in DEFAULT_PROMPT_PRESETS]
+    out = [{**p, "engine": normalize_engine_config(p.get("engine"))} for p in DEFAULT_PROMPT_PRESETS]
     raw = config.get("ai_prompt_presets", []) if config is not None else []
     if isinstance(raw, list):
         for item in raw:
@@ -88,18 +85,17 @@ def list_prompt_presets(config: Any) -> list[dict[str, Any]]:
             name = str(item.get("name") or "").strip()
             if not pid or not name or pid in _BUILTIN_PRESET_IDS or pid.startswith("builtin_"):
                 continue
-            entry: dict[str, Any] = {
-                "id": pid,
-                "name": name[:40],
-                "role": str(item.get("role") or "").strip()[:200],
-                "focus": str(item.get("focus") or "").strip()[:400],
-                "prompt": str(item.get("prompt") or "").strip()[:4500],
-                "builtin": False,
-            }
-            eng = normalize_engine_config(item.get("engine"))
-            if eng is not None:
-                entry["engine"] = eng
-            out.append(entry)
+            out.append(
+                {
+                    "id": pid,
+                    "name": name[:40],
+                    "role": str(item.get("role") or "").strip()[:200],
+                    "focus": str(item.get("focus") or "").strip()[:400],
+                    "prompt": str(item.get("prompt") or "").strip()[:4500],
+                    "builtin": False,
+                    "engine": normalize_engine_config(item.get("engine")),
+                }
+            )
     return out
 
 
@@ -126,23 +122,18 @@ def save_prompt_preset(config: Any, data: dict[str, Any]) -> dict[str, Any]:
     ]
 
     preset_id = raw_id or f"preset_{secrets.token_hex(4)}"
-    entry: dict[str, Any] = {
+    entry = {
         "id": preset_id,
         "name": name,
         "role": role,
         "focus": focus,
         "prompt": prompt,
         "builtin": False,
+        "engine": normalize_engine_config(data.get("engine")),
     }
-    if "engine" in data and data.get("engine") is not None:
-        eng = normalize_engine_config(data.get("engine"))
-        if eng is not None:
-            entry["engine"] = eng
     replaced = False
     for idx, existing in enumerate(custom_list):
         if str(existing.get("id") or "") == preset_id:
-            if "engine" not in entry and existing.get("engine") is not None:
-                entry["engine"] = normalize_engine_config(existing.get("engine"))
             custom_list[idx] = entry
             replaced = True
             break
@@ -166,55 +157,3 @@ def delete_prompt_preset(config: Any, preset_id: str) -> dict[str, Any]:
         raise ValueError("找不到指定的預設組")
     config.update({"ai_prompt_presets": next_list})
     return {"ok": True, "id": pid}
-
-
-def parse_few_shot_samples(raw_text: str) -> list[str]:
-    cleaned = str(raw_text or "").replace("\r\n", "\n").strip()
-    if not cleaned:
-        return []
-    parts = re.split(r"\n\s*-{3,}\s*\n|\n{3,}", cleaned)
-    samples: list[str] = []
-    for p in parts:
-        seg = p.strip()
-        if len(seg) >= 20:
-            samples.append(seg[:1400])
-        if len(samples) >= 3:
-            break
-    return samples
-
-
-def build_few_shot_messages(raw_text: str) -> list[dict[str, str]]:
-    samples = parse_few_shot_samples(raw_text)
-    if not samples:
-        return []
-    cues = (
-        "請依範文格式與語氣輸出一段正文。",
-        "維持與範文一致的輸出格式與語氣，輸出一段正文。",
-        "沿用相同格式與語氣，輸出一段正文。",
-    )
-    out: list[dict[str, str]] = []
-    for idx, sample in enumerate(samples):
-        out.append({"role": "user", "content": cues[idx % len(cues)]})
-        out.append({"role": "assistant", "content": sample})
-    return out
-
-
-def append_writing_few_shot(config: Any, sample_text: str) -> tuple[int, str]:
-    new_seg = str(sample_text or "").replace("\r\n", "\n").strip()[:1400]
-    if len(new_seg) < 20:
-        raise ValueError("範文內容過短（至少需 20 字）")
-    cur_raw = config.get("ai_custom_prompts", {}) if config is not None else {}
-    cur_map = dict(cur_raw) if isinstance(cur_raw, dict) else {}
-    existing = parse_few_shot_samples(str(cur_map.get("writing_few_shot") or ""))
-    existing = [s for s in existing if s[:80] != new_seg[:80]]
-    existing.append(new_seg)
-    while len(existing) > 3 or len("\n---\n".join(existing)) > 4200:
-        if len(existing) <= 1:
-            existing[0] = existing[0][:4000]
-            break
-        existing.pop(0)
-    merged = "\n---\n".join(existing)
-    if config is not None:
-        cur_map["writing_few_shot"] = merged
-        config.update({"ai_custom_prompts": cur_map})
-    return len(existing), merged

@@ -1,14 +1,14 @@
 /* Para v2 模組化樣式：Tag Studio、Triage 極速整理台、文字擴寫、AI/人工標籤視覺、效能加速與 Undo Toast */
 
 :root {
-  --ai-accent: #8ab4f8;
-  --ai-text: #cfe0ff;
-  --ai-bg: rgba(138, 180, 248, 0.14);
-  --ai-border: rgba(138, 180, 248, 0.42);
-  --ok-accent: #7be098;
-  --ok-bg: rgba(123, 224, 152, 0.14);
-  --ok-border: rgba(123, 224, 152, 0.45);
-  --warn-accent: #fbbc05;
+  --ai-accent: #1d9bf0;
+  --ai-text: #6ec2ff;
+  --ai-bg: rgba(29, 155, 240, 0.11);
+  --ai-border: rgba(29, 155, 240, 0.45);
+  --ok-accent: #00ba7c;
+  --ok-bg: rgba(0, 186, 124, 0.12);
+  --ok-border: rgba(0, 186, 124, 0.45);
+  --warn-accent: #ffd400;
 }
 
 /* ── 統一極簡自繪 SVG 行內圖示系統（取代全部系統 Emoji） ── */
@@ -103,19 +103,19 @@
   position: absolute;
   left: 6px;
   bottom: 6px;
-  padding: 2px 6px;
-  border-radius: 999px;
+  padding: 2px 5px;
+  border-radius: var(--radius-xs);
   font-size: 10px;
-  font-weight: 600;
-  background: rgba(14, 24, 42, 0.84);
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.84);
   border: 1px solid var(--ai-border);
   color: var(--ai-text);
   pointer-events: none;
 }
 
 .tile-ai-pill.is-low {
-  border-color: rgba(251, 188, 5, 0.7);
-  color: #ffe082;
+  border-color: rgba(255, 212, 0, 0.72);
+  color: #ffe466;
 }
 
 .tile-rev-pill {
@@ -124,71 +124,28 @@
   bottom: 6px;
   width: 18px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 10px;
-  background: rgba(20, 42, 28, 0.8);
+  background: rgba(0, 0, 0, 0.82);
   border: 1px solid var(--ok-border);
   color: var(--ok-accent);
   pointer-events: none;
 }
 
-/* ── 頂欄精簡按鈕（霧化切換 / 標籤管理 / 極速整理） ── */
-.topbar-pill-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.topbar-pill-btn svg {
-  width: 14px;
-  height: 14px;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.topbar-pill-btn.is-icon-only {
-  width: 32px;
-  padding: 0;
-  justify-content: center;
-}
-
-.topbar-pill-btn.is-blur-on {
-  border-color: rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.12);
-}
-
-.topbar-pill-btn.is-triage {
-  border-color: var(--ai-border);
-  background: var(--ai-bg);
-  color: var(--ai-text);
-}
-
-/* ── 首頁 AI 待審核極速整理橫幅 ── */
+/* ── 首頁 AI 待審核平鋪細線列（1px 實線切割，零灰卡大圓角） ── */
 .ai-review-banner {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 0 14px;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: linear-gradient(135deg, rgba(138, 180, 248, 0.14), rgba(138, 180, 248, 0.05));
-  border: 1px dashed var(--ai-border);
+  margin: 0;
+  padding: 9px 14px;
+  border-radius: 0;
+  background: #000000;
+  border: none;
+  border-bottom: 1px solid var(--border);
 }
 
 .ai-review-main {
@@ -206,12 +163,12 @@
 }
 
 .ai-review-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 12px;
-  background: rgba(138, 180, 248, 0.16);
-  border: 1px solid var(--ai-border);
-  color: var(--ai-text);
+  width: 24px;
+  height: 24px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  color: var(--blue);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -228,7 +185,7 @@
   gap: 6px;
   font-size: 14px;
   font-weight: 700;
-  color: var(--ai-text);
+  color: var(--text);
 }
 
 .ai-review-sub {
@@ -240,8 +197,9 @@
 }
 
 .inbox-pill.is-ai {
-  background: rgba(138, 180, 248, 0.22);
-  color: var(--ai-text);
+  background: transparent;
+  color: var(--blue);
+  font-weight: 700;
 }
 
 .ai-review-triage-btn {
@@ -249,6 +207,17 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  background: transparent;
+  color: var(--blue);
+  border: 1px solid var(--ai-border);
+}
+
+.ai-review-triage-btn:hover:not(:disabled) {
+  background: var(--ai-bg);
+  opacity: 1;
 }
 
 .ai-review-triage-btn svg {
@@ -289,11 +258,11 @@
 }
 
 .toast-action-btn {
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  background: rgba(0, 0, 0, 0.2);
   color: #fff;
-  border-radius: 999px;
-  padding: 3px 10px;
+  border-radius: var(--radius-xs);
+  padding: 3px 9px;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -393,50 +362,28 @@
   color: rgba(255, 255, 255, 0.86);
 }
 
+.viewer-tag-dock .viewer-tag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+  background: rgba(10, 10, 14, 0.44);
+  border-color: rgba(255, 255, 255, 0.88);
+}
+
+.viewer-tag-dock .viewer-tag-toggle.is-open {
+  background: rgba(255, 255, 255, 0.22);
+}
+
 .viewer.hud-hidden .viewer-tag-dock,
 .viewer.hud-hidden .viewer-tag-dock .viewer-tag-pill {
   opacity: 0;
   pointer-events: none;
 }
 
-.viewer-tag-pill.is-ai {
-  background: var(--ai-bg);
-  border: 1px solid rgba(138, 180, 248, 0.72);
-  color: var(--ai-text);
-}
-
-.viewer-tag-pill.is-format {
-  opacity: 0.65;
-}
-
 /* ── 瀑布流批次多選工作台（獨立左右分槽不遮擋、一鍵快貼條、選取模式卡片微標） ── */
 .view-gallery.is-select-mode .content {
   padding-bottom: calc(168px + var(--safe-bottom));
-}
-
-.dock-strip {
-  overflow: hidden;
-  gap: 8px;
-}
-
-.dock-strip-group {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-right: 4px;
-}
-
-.dock-strip-group::-webkit-scrollbar {
-  display: none;
-}
-
-.dock-strip-right {
-  position: static;
-  flex-shrink: 0;
-  padding-left: 8px;
-  border-left: 1px solid rgba(255, 255, 255, 0.09);
-  background: transparent;
 }
 
 .dock-batch-stack {
@@ -484,11 +431,11 @@
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
-  min-height: 30px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.07);
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
   font-size: 12px;
   font-weight: 600;
@@ -589,11 +536,11 @@
 
 .tile-tag-mini {
   max-width: 78px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.8);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #f0f0f5;
+  padding: 2px 5px;
+  border-radius: var(--radius-xs);
+  background: rgba(0, 0, 0, 0.84);
+  border: 1px solid var(--border);
+  color: var(--text);
   font-size: 10px;
   font-weight: 600;
   white-space: nowrap;
@@ -612,12 +559,6 @@
   color: var(--ai-text);
 }
 
-.seg-btn-select.is-ai-on {
-  background: var(--ai-bg);
-  border-color: var(--ai-border);
-  color: var(--ai-text);
-}
-
 .quick-scope-btn.is-ai-scope {
   border-color: var(--ai-border);
   background: var(--ai-bg);
@@ -632,7 +573,7 @@
   width: 100%;
   padding: 9px 12px;
   margin-bottom: 10px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   border: 1px dashed var(--ai-border);
   background: var(--ai-bg);
   color: var(--ai-text);
@@ -732,9 +673,23 @@
   }
 }
 
+@media (min-width: 1560px) {
+  .untagged-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (min-width: 1880px) {
+  .untagged-grid {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
 .untagged-grid .media-tile {
   aspect-ratio: 3 / 4;
-  border-radius: 10px;
+  border-radius: 3px;
   contain-intrinsic-size: 120px 160px;
 }
 
@@ -776,8 +731,8 @@
   gap: 8px;
   margin-bottom: 12px;
   padding: 10px;
-  border-radius: 14px;
-  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
   border: 1px solid var(--border);
 }
 
@@ -811,6 +766,94 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ts-source-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ts-source-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.ts-source-tab:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.ts-source-tab.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.ts-wd-selected-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.ts-wd-sel-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--ai-border);
+  background: rgba(29, 155, 240, 0.12);
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ts-wd-sel-chip:hover {
+  background: rgba(29, 155, 240, 0.22);
+}
+
+.ts-wd-chips {
+  min-height: 60px;
+}
+
+.ts-wd-chip-en {
+  font-size: 11px;
+  color: var(--text-dim);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ts-wd-chip.active .ts-wd-chip-en {
+  color: inherit;
+  opacity: 0.78;
+}
+
+.ts-wd-chip.is-dict-cand {
+  border-style: dashed;
+}
+
+.ts-wd-hint {
+  margin-top: 8px;
+  text-align: center;
 }
 
 .ts-search-footer,

@@ -236,7 +236,8 @@ class MediaSyncService:
                                 """
                                 UPDATE media_items
                                 SET kind = ?, ext = ?, size = ?, mtime = ?,
-                                    width = NULL, height = NULL, duration = NULL, thumb_file = NULL
+                                    width = NULL, height = NULL, duration = NULL,
+                                    thumb_file = NULL, content_hash = NULL
                                 WHERE id = ?
                                 """,
                                 (kind, ext, size, mtime, mid),

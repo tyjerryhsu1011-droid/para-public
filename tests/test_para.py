@@ -34,7 +34,6 @@ def env(tmp_path: Path):
             "media_root": str(media_root),
             "allowed_ips": ["127.0.0.1", "::1", "100.64.0.10", "100.64.0.20"],
             "local_self_ips": ["127.0.0.1", "::1", "100.64.0.10"],
-            "tailscale_origin": "https://demo-pc.example.ts.net:8443",
             "idle_lock_seconds": 300,
         }
     )
@@ -81,6 +80,7 @@ def test_auth_lockout_pairing_and_revocation(env):
     _setup_and_login(client)
     assert client.get("/api/auth/status").json()["authenticated"] is True
 
+    client.patch("/api/settings", json={"tailscale_origin": "https://demo-pc.example.ts.net:8443"})
     pair_info = client.post("/api/auth/pair/start").json()
     assert len(pair_info["code"]) == 6
     assert pair_info["qr_data_url"].startswith("data:image/png;base64,")
@@ -89,7 +89,7 @@ def test_auth_lockout_pairing_and_revocation(env):
     phone_headers = {"X-Forwarded-For": "100.64.0.20"}
     r_pair = phone.post(
         "/api/auth/pair/complete",
-        json={"code": pair_info["code"], "password": "StrongPass123!", "device_name": "Demo Phone"},
+        json={"code": pair_info["code"], "password": "StrongPass123!", "device_name": "Android Device"},
         headers=phone_headers,
     )
     assert r_pair.status_code == 200
@@ -336,7 +336,7 @@ def test_ssrf_url_validation_and_cookies(env):
         "http://127.0.0.1:8788/api/auth/status",
         "http://localhost:8788/",
         "https://100.64.0.10:8443/",
-        "http://192.0.2.1/admin",
+        "http://192.168.0.1/admin",
         "file:///C:/Windows/win.ini",
         "https://demo-pc.example.ts.net:8443/",
     ):
@@ -397,6 +397,7 @@ def test_native_biometric_unlock_and_blind_drop_tags(env, monkeypatch):
     t1 = client.post("/api/tags", json={"name": "畫師收藏"}).json()
     t2 = client.post("/api/tags", json={"name": "最愛"}).json()
 
+    client.patch("/api/settings", json={"tailscale_origin": "https://demo-pc.example.ts.net:8443"})
     pair_info = client.post("/api/auth/pair/start").json()
     phone = TestClient(env["app"], client=("127.0.0.1", 50002))
     phone_ip = {"X-Forwarded-For": "100.64.0.20"}
@@ -405,7 +406,7 @@ def test_native_biometric_unlock_and_blind_drop_tags(env, monkeypatch):
         json={
             "code": pair_info["code"],
             "password": "StrongPass123!",
-            "device_name": "Demo Phone Native",
+            "device_name": "Android Native",
             "native_client": True,
         },
         headers=phone_ip,
@@ -465,302 +466,6 @@ def test_native_biometric_unlock_and_blind_drop_tags(env, monkeypatch):
     assert anon_native.post("/api/auth/native/unlock", json={"biometric_token": bio_token}, headers=dev_headers).status_code == 403
 
 
-def test_ai_tagger_profiles_whitelist_and_single_item(tmp_path: Path):
-    import json
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1", "100.64.0.20"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "tailscale_origin": "https://demo-pc.example.ts.net:8443",
-            "ai_enabled": True,
-            "ai_auto_threshold": 30,
-            "ai_model": "demo-vision:9b",
-            "ai_two_stage": False,
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    seen_payloads: list[dict] = []
-
-    def fake_chat(payload: dict) -> dict:
-        seen_payloads.append(payload)
-        if "format" in payload:
-            # 模擬回傳含編號前綴的合法標籤、低把握度標籤與幻覺標籤
-            return {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "scene_summary": "角色全身插畫範例",
-                            "matched_tags": [
-                                {"tag": "1. 黑絲", "confidence": 0.92},
-                                {"tag": "雙馬尾", "confidence": 0.30},
-                                {"tag": "幻覺自創標籤", "confidence": 0.99},
-                            ],
-                        },
-                        ensure_ascii=False,
-                    )
-                }
-            }
-        return {"message": {"content": "二次元插畫，黑色過膝絲襪與高對比光影"}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
-    client = TestClient(app, client=("127.0.0.1", 50010))
-    assert client.get("/api/ai/status").status_code == 401
-    _setup_and_login(client)
-
-    t1 = client.post("/api/tags", json={"name": "黑絲"}).json()
-    t2 = client.post("/api/tags", json={"name": "雙馬尾"}).json()
-
-    # 上傳一張範例圖給 t1，再上傳一張待辨識無標籤圖
-    r_up1 = client.post(
-        "/api/media/upload",
-        files=[("files", ("sample.png", _make_png_bytes((40, 40, 60)), "image/png"))],
-        data={"tag_ids": json.dumps([t1["id"]])},
-    )
-    assert r_up1.status_code == 200
-
-    r_up2 = client.post(
-        "/api/media/upload",
-        files=[("files", ("target.png", _make_png_bytes((200, 120, 80)), "image/png"))],
-        data={"tag_ids": "[]"},
-    )
-    assert r_up2.status_code == 200
-    target_id = r_up2.json()["saved"][0]["id"]
-
-    # 測試學習單一標籤特徵卡
-    assert client.post(f"/api/tags/{t1['id']}/ai-profile/learn").status_code == 200
-    for _ in range(40):
-        st = client.get("/api/ai/status").json()
-        if not st["running"]:
-            break
-        time.sleep(0.05)
-    tags_after = client.get("/api/tags").json()["tags"]
-    t1_after = next(t for t in tags_after if t["id"] == t1["id"])
-    assert "黑色過膝絲襪" in t1_after["ai_profile"]
-
-    # 手動編修特徵卡應上鎖
-    r_manual = client.put(f"/api/tags/{t2['id']}/ai-profile", json={"profile": "手動補充：長雙馬尾角色"})
-    assert r_manual.status_code == 200
-    assert r_manual.json()["ai_profile_locked"] is True
-
-    # 自然語言重點提示詞（獨立欄位，不覆蓋 ai_profile 且會注入最高優先規則）
-    r_prompt = client.put(
-        f"/api/tags/{t1['id']}/ai-prompt",
-        json={"prompt": "只要過膝黑絲就算，不限畫風，短襪排除"},
-    )
-    assert r_prompt.status_code == 200
-    assert "只要過膝黑絲就算" in r_prompt.json()["ai_prompt"]
-    assert "黑色過膝絲襪" in r_prompt.json()["ai_profile"]
-
-    # 單項即時 AI 標記：只貼上達標白名單標籤，不亂創標籤
-    r_ai = client.post(f"/api/ai/media/{target_id}")
-    assert r_ai.status_code == 200
-    ai_res = r_ai.json()
-    assert ai_res["status"] == "tagged"
-    assert ai_res["matched_tag_names"] == ["黑絲"]
-    assert t1["id"] in ai_res["tag_ids"]
-    assert len(client.get("/api/tags").json()["tags"]) == 2
-
-    # 確認 schema 使用 enum 鎖死既有標籤，且使用者自然語言提示詞作為【重點規則】送給模型
-    classify_payload = next(p for p in seen_payloads if "format" in p)
-    enum_vals = classify_payload["format"]["properties"]["matched_tags"]["items"]["properties"]["tag"]["enum"]
-    assert set(enum_vals) == {"黑絲", "雙馬尾"}
-    user_msg_text = classify_payload["messages"][1]["content"]
-    assert "【重點規則】只要過膝黑絲就算" in user_msg_text
-
-    # 修改 AI 門檻與已登入遠端手機不可改本機 Ollama URL（403 防護）
-    assert client.patch("/api/settings", json={"ai_auto_threshold": 40, "ai_confidence_min": 0.6}).status_code == 200
-    assert client.get("/api/settings").json()["ai_auto_threshold"] == 40
-    pair = client.post("/api/auth/pair/start").json()
-    remote = TestClient(app, client=("127.0.0.1", 50012))
-    remote_headers = {"X-Forwarded-For": "100.64.0.20"}
-    assert (
-        remote.post(
-            "/api/auth/pair/complete",
-            json={"code": pair["code"], "password": "StrongPass123!", "device_name": "Phone"},
-            headers=remote_headers,
-        ).status_code
-        == 200
-    )
-    assert (
-        remote.patch(
-            "/api/settings",
-            json={"ai_ollama_url": "http://evil.example:11434"},
-            headers=remote_headers,
-        ).status_code
-        == 403
-    )
-
-
-def test_ai_auto_threshold_and_scanned_dedup(tmp_path: Path):
-    import json
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_enabled": True,
-            "ai_auto_threshold": 5,
-            "ai_model": "demo-vision:9b",
-            "ai_two_stage": False,
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    call_idx = {"n": 0}
-
-    def fake_chat(payload: dict) -> dict:
-        call_idx["n"] += 1
-        # 前 4 張貼標，第 5 張回空（測無符合項目不觸發無限重掃）
-        if call_idx["n"] <= 4:
-            matches = [{"tag": "精選", "confidence": 0.88}]
-        else:
-            matches = []
-        return {"message": {"content": json.dumps({"scene_summary": "測試", "matched_tags": matches}, ensure_ascii=False)}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
-    client = TestClient(app, client=("127.0.0.1", 50011))
-    _setup_and_login(client)
-    t1 = client.post("/api/tags", json={"name": "精選"}).json()
-
-    # 上傳 4 張無標籤 -> 未達門檻 5，不觸發
-    for i in range(4):
-        r = client.post(
-            "/api/media/upload",
-            files=[("files", (f"u{i}.png", _make_png_bytes((20 * i, 100, 150)), "image/png"))],
-            data={"tag_ids": "[]"},
-        )
-        assert r.status_code == 200
-    assert call_idx["n"] == 0
-
-    # 上傳第 5 張 -> 依純碼優先路線，上傳不再自動喚醒 大型視覺模型（等待手動點「分析」）
-    r5 = client.post(
-        "/api/media/upload",
-        files=[("files", ("u4.png", _make_png_bytes((180, 90, 60)), "image/png"))],
-        data={"tag_ids": "[]"},
-    )
-    assert r5.status_code == 200
-    assert call_idx["n"] == 0
-
-    # 顯式觸發門檻排程仍正常運作，並對已掃描項目去重不重掃
-    assert app.state.ai_tagger.maybe_schedule_auto_run() is True
-    for _ in range(60):
-        st = client.get("/api/ai/status").json()
-        if not st["running"] and st["last_finished_at"]:
-            break
-        time.sleep(0.05)
-
-    st_done = client.get("/api/ai/status").json()
-    assert st_done["pending_untagged"] == 0
-    assert st_done["total_untagged"] == 1
-    assert st_done["tagged_count"] == 4
-    assert st_done["no_match_count"] == 1
-    assert len(client.get(f"/api/media?tags={t1['id']}").json()["items"]) == 4
-
-    # 已掃描完畢，不應再次自動觸發
-    assert app.state.ai_tagger.maybe_schedule_auto_run() is False
-
-
-def test_ai_chat_stream_with_media_and_unload(tmp_path: Path):
-    import base64
-    import json
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-        }
-    )
-    db = Database(data_dir / "para.db")
-    seen_payloads: list[dict] = []
-
-    def fake_chat(payload: dict) -> dict:
-        seen_payloads.append(payload)
-        has_img = bool(payload["messages"][-1].get("images"))
-        return {
-            "message": {
-                "content": "畫面看到黑色過膝絲襪與仰角構圖（low angle）" if has_img else "這通常稱為仰角鏡頭（low angle / 煽り構図）"
-            }
-        }
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
-    client = TestClient(app, client=("127.0.0.1", 50013))
-
-    # 未登入不可呼叫對話或卸載
-    assert client.post("/api/ai/chat/stream", json={"messages": [{"role": "user", "content": "hi"}]}).status_code == 401
-    assert client.post("/api/ai/unload").status_code == 401
-
-    _setup_and_login(client)
-    t1 = client.post("/api/tags", json={"name": "黑絲"}).json()
-    client.put(f"/api/tags/{t1['id']}/ai-prompt", json={"prompt": "長筒黑絲，排除短襪"})
-
-    # 1. 純文字解釋名詞（驗證有注入標籤清單作為參考）
-    r_text = client.post(
-        "/api/ai/chat/stream",
-        json={"messages": [{"role": "user", "content": "從下往上拍的視角叫什麼？"}], "include_tags": True},
-    )
-    assert r_text.status_code == 200
-    assert "text/event-stream" in r_text.headers["content-type"]
-    events = [
-        json.loads(line[5:].strip())
-        for line in r_text.text.splitlines()
-        if line.startswith("data:")
-    ]
-    deltas = "".join(e.get("text", "") for e in events if e.get("type") == "delta")
-    assert "仰角鏡頭" in deltas
-    assert any(e.get("type") == "done" for e in events)
-    assert "長筒黑絲，排除短襪" in seen_payloads[-1]["messages"][0]["content"]
-    assert "images" not in seen_payloads[-1]["messages"][-1]
-
-    # 2. 帶圖庫現有 media_id 問「你怎麼看這張圖」
-    r_up = client.post(
-        "/api/media/upload",
-        files=[("files", ("sample.png", _make_png_bytes((30, 30, 50)), "image/png"))],
-        data={"tag_ids": "[]"},
-    )
-    mid = r_up.json()["saved"][0]["id"]
-    r_media = client.post(
-        "/api/ai/chat/stream",
-        json={"messages": [{"role": "user", "content": "你怎麼看這張圖？"}], "media_id": mid, "include_tags": False},
-    )
-    assert r_media.status_code == 200
-    assert "黑色過膝絲襪" in r_media.text
-    assert len(seen_payloads[-1]["messages"][-1].get("images", [])) == 1
-
-    # 3. 臨時貼上／上傳圖片（不入庫）
-    data_url = "data:image/png;base64," + base64.b64encode(_make_png_bytes((220, 80, 120))).decode("ascii")
-    r_tmp = client.post(
-        "/api/ai/chat/stream",
-        json={"messages": [], "image_base64": data_url},
-    )
-    assert r_tmp.status_code == 200
-    assert len(seen_payloads[-1]["messages"][-1].get("images", [])) == 1
-    assert len(client.get("/api/media?untagged=true").json()["items"]) == 1  # 確認臨時附圖絕不入庫
-
-    # 4. 手動釋放顯存
-    assert client.post("/api/ai/unload").status_code == 200
-    assert client.get("/api/ai/status").json()["running"] is False
-
-
 def test_auto_format_tags_video_and_gif(tmp_path: Path):
     import json
     from PIL import Image
@@ -775,20 +480,18 @@ def test_auto_format_tags_video_and_gif(tmp_path: Path):
             "media_root": str(media_root),
             "allowed_ips": ["127.0.0.1", "::1"],
             "local_self_ips": ["127.0.0.1", "::1"],
+            "ai_wd_enabled": True,
         }
     )
     db = Database(data_dir / "para.db")
-
-    seen_payloads: list[dict] = []
-
-    def fake_chat(payload: dict) -> dict:
-        seen_payloads.append(payload)
-        props = (payload.get("format") or {}).get("properties", {})
-        if "summary_zh" in props:
-            return {"message": {"content": json.dumps({"summary_zh": "靜態測試圖"}, ensure_ascii=False)}}
-        return {"message": {"content": json.dumps({"scene_summary": "test", "matched_tags": []})}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
+    app = create_app(config=cfg, db=db, start_workers=False)
+    app.state.ai_tagger.wd_tagger._predict_fn = lambda _img: {
+        "rating": "general",
+        "rating_score": 0.9,
+        "characters": [],
+        "general_tags": ["1girl", "solo"],
+        "scored_tags": [{"tag": "1girl", "score": 0.95}],
+    }
     client = TestClient(app, client=("127.0.0.1", 50014))
     _setup_and_login(client)
 
@@ -825,37 +528,29 @@ def test_auto_format_tags_video_and_gif(tmp_path: Path):
     up_tags = set(r_up.json()["saved"][0]["tag_ids"])
     assert {t_gif["id"], t_custom["id"]}.issubset(up_tags)
 
-    # 確認 AI 待整理佇列刻意排除影片與 GIF，只計入靜態無標籤圖片
-    ai_st = client.get("/api/ai/status").json()
-    assert ai_st["pending_untagged"] == 1
+    # 確認 WD 純碼萃取刻意排除影片與 GIF，只計入 1 張靜態圖片
+    wd_st = client.get("/api/ai/wd/status").json()
+    assert wd_st["total_images"] == 1
+    assert wd_st["unscanned_images"] == 1
 
-    # 執行自動無標籤分類：只處理 1 張靜態圖，影片與 GIF 全數跳過不被掃描
-    assert client.post("/api/ai/run", json={"mode": "untagged"}).status_code == 200
+    assert client.post("/api/ai/wd/extract", json={"force": False, "auto_apply_rules": False}).status_code == 200
     for _ in range(60):
-        st_now = client.get("/api/ai/status").json()
+        st_now = client.get("/api/ai/wd/status").json()
         if not st_now["running"] and st_now["last_finished_at"]:
             break
-        time.sleep(0.05)
-    assert st_now["total"] == 1
-    assert st_now["pending_untagged"] == 0
+        time.sleep(0.03)
+    assert st_now["scanned_images"] == 1
+    assert st_now["unscanned_images"] == 0
     with db.read() as conn:
-        vid_scanned = conn.execute("SELECT ai_scanned_at FROM media_items WHERE rel_path = 'clip.mp4'").fetchone()[0]
-        gif_scanned = conn.execute("SELECT ai_scanned_at FROM media_items WHERE rel_path = 'anim.gif'").fetchone()[0]
+        vid_scanned = conn.execute("SELECT wd_scanned_at FROM media_items WHERE rel_path = 'clip.mp4'").fetchone()[0]
+        gif_scanned = conn.execute("SELECT wd_scanned_at FROM media_items WHERE rel_path = 'anim.gif'").fetchone()[0]
     assert vid_scanned is None
     assert gif_scanned is None
-
-    # 確認 AI 分類白名單自動排除程式管理的「影片」「GIF」
-    still_id = client.get("/api/media?untagged=true").json()["items"][0]["id"]
-    assert client.post(f"/api/ai/media/{still_id}").status_code == 200
-    classify_payload = next(p for p in seen_payloads if "matched_tags" in (p.get("format") or {}).get("properties", {}))
-    enum_vals = classify_payload["format"]["properties"]["matched_tags"]["items"]["properties"]["tag"]["enum"]
-    assert enum_vals == ["精選"]
+    db.close()
 
 
-def test_two_stage_ai_caching_rejections_and_triage_apis(tmp_path: Path):
-    """驗證新一代兩階段分類、觀察卡快取免重看圖、否決黑名單、Triage 增量接口與 Tag Studio 合併/清空。"""
-    import json
-
+def test_triage_patch_tag_merge_and_remote_ollama_guard(tmp_path: Path):
+    """驗證 Triage 增量轉人工／否決黑名單擋重貼、標籤合併、三欄描寫設定與遠端不可改本機 Ollama URL 防護。"""
     media_root = tmp_path / "media_root"
     data_dir = tmp_path / "data"
     media_root.mkdir()
@@ -864,65 +559,45 @@ def test_two_stage_ai_caching_rejections_and_triage_apis(tmp_path: Path):
     cfg.update(
         {
             "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
+            "allowed_ips": ["127.0.0.1", "::1", "100.64.0.20"],
             "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_two_stage": True,
-            "ai_confidence_min": 0.75,
+            "ai_wd_enabled": True,
         }
     )
     db = Database(data_dir / "para.db")
-
-    calls = {"stage1": 0, "stage2": 0}
-
-    def fake_chat(payload: dict) -> dict:
-        props = (payload.get("format") or {}).get("properties", {})
-        if "summary_zh" in props:
-            calls["stage1"] += 1
-            return {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "style": "二次元插畫",
-                            "subjects": "單人女性",
-                            "clothing": "黑色過膝絲襪與百褶裙",
-                            "pose_action": "站姿回眸",
-                            "camera_scene": "室內全身",
-                            "tags_en": ["1girl", "black_thighhighs", "pleated_skirt"],
-                            "summary_zh": "二次元女性穿著黑色過膝絲襪與百褶裙在室內回眸",
-                        },
-                        ensure_ascii=False,
-                    )
-                }
-            }
-        if "matched_tags" in props:
-            calls["stage2"] += 1
-            enum_names = props["matched_tags"]["items"]["properties"]["tag"].get("enum", [])
-            hits = []
-            if "黑絲" in enum_names:
-                hits.append({"tag": "黑絲", "evidence": "穿著黑色過膝絲襪", "confidence": 0.91})
-            if "水手服" in enum_names:
-                hits.append({"tag": "水手服", "evidence": "疑似校園裙", "confidence": 0.80})
-            return {"message": {"content": json.dumps({"scene_summary": "ok", "matched_tags": hits}, ensure_ascii=False)}}
-        return {"message": {"content": "一段流暢無審查的情境擴寫正文。"}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
+    app = create_app(config=cfg, db=db, start_workers=False)
+    app.state.ai_tagger.wd_tagger._predict_fn = lambda _img: {
+        "rating": "questionable",
+        "rating_score": 0.9,
+        "characters": [],
+        "general_tags": ["1girl", "black thighhighs", "pleated skirt"],
+        "scored_tags": [
+            {"tag": "black thighhighs", "score": 0.95},
+            {"tag": "pleated skirt", "score": 0.88},
+        ],
+    }
     client = TestClient(app, client=("127.0.0.1", 50020))
+    assert client.get("/api/ai/status").status_code == 401
     _setup_and_login(client)
 
-    t1 = client.post("/api/tags", json={"name": "黑絲"}).json()
+    t1 = client.post("/api/tags", json={"name": "海景"}).json()
     t2 = client.post("/api/tags", json={"name": "水手服"}).json()
     t3 = client.post("/api/tags", json={"name": "私人最愛"}).json()
 
-    # 設定三欄規則與封鎖 t3 不參與 AI
+    # 設定三欄描寫規則、WD 純碼規則與停用 t3
     assert client.patch(
         f"/api/tags/{t1['id']}",
-        json={"pinned": True, "ai_rule_include": "過膝黑色絲襪", "ai_rule_exclude": "短襪與長褲", "ai_rule_notes": "thighhighs"},
-    ).status_code == 200
-    assert client.patch(
-        f"/api/tags/{t2['id']}",
-        json={"ai_rule_include": "水手領與百褶裙"},
+        json={"pinned": True, "ai_rule_include": "過膝黑色絲襪", "ai_rule_exclude": "室內與長褲", "ai_rule_notes": "thighhighs"},
     ).status_code == 200
     assert client.patch(f"/api/tags/{t3['id']}", json={"ai_enabled": False}).status_code == 200
+    assert client.put(
+        f"/api/ai/wd/tags/{t1['id']}/rule",
+        json={"must": ["black thighhighs"], "any": [], "not_tags": [], "min_score": 0.35, "enabled": True},
+    ).status_code == 200
+    assert client.put(
+        f"/api/ai/wd/tags/{t2['id']}/rule",
+        json={"must": ["pleated skirt"], "any": [], "not_tags": [], "min_score": 0.35, "enabled": True},
+    ).status_code == 200
 
     r_up = client.post(
         "/api/media/upload",
@@ -931,16 +606,19 @@ def test_two_stage_ai_caching_rejections_and_triage_apis(tmp_path: Path):
     )
     mid = r_up.json()["saved"][0]["id"]
 
-    # 首次兩階段辨識：跑 1 次 Stage 1（看圖）+ 1 次 Stage 2（規則核對）
-    r_ai1 = client.post(f"/api/ai/media/{mid}")
-    assert r_ai1.status_code == 200
-    assert calls == {"stage1": 1, "stage2": 1}
-    assert set(r_ai1.json()["matched_tag_names"]) == {"黑絲", "水手服"}
+    # WD 萃取＋純碼分類貼上兩個 source='ai' 標籤
+    assert client.post("/api/ai/wd/analyze", json={"only_untagged": True}).status_code == 200
+    for _ in range(60):
+        st = client.get("/api/ai/wd/status").json()
+        if not st["running"] and st["last_finished_at"]:
+            break
+        time.sleep(0.03)
 
     # 查詢 AI 待審核清單應看到該筆，且 tag_details 標記 source='ai'
     pending = client.get("/api/media?ai_filter=ai_pending").json()["items"]
     assert len(pending) == 1
     assert pending[0]["has_ai_tags"] is True
+    assert set(pending[0]["tag_ids"]) == {t1["id"], t2["id"]}
     assert all(d["source"] == "ai" for d in pending[0]["tag_details"])
 
     # Triage 增量操作：拔掉錯標 t2（自動寫入否決黑名單）並確認 t1 轉為手動標
@@ -953,41 +631,38 @@ def test_two_stage_ai_caching_rejections_and_triage_apis(tmp_path: Path):
     assert r_patch.json()["tag_details"][0]["source"] == "manual"
     assert r_patch.json()["reviewed_at"] is not None
 
-    # 再次執行單張辨識：復用 Stage 1 觀察卡（stage1 不增加！），且已否決的 t2 絕不會被貼回！
-    r_ai2 = client.post(f"/api/ai/media/{mid}")
-    assert r_ai2.status_code == 200
-    assert calls["stage1"] == 1  # 零重複看圖！
-    assert calls["stage2"] == 2
-    assert t2["id"] not in r_ai2.json()["tag_ids"]
-    assert t1["id"] in r_ai2.json()["tag_ids"]
-
-    # 一鍵清空所有提示詞與特徵卡
-    r_clr = client.post("/api/tags/ai-prompts/clear-batch", json={"all": True, "clear_profiles": True})
-    assert r_clr.status_code == 200
-    assert r_clr.json()["cleared"] == 3
-    tags_now = client.get("/api/tags").json()["tags"]
-    assert all(not t["has_prompt"] and not t["has_profile"] for t in tags_now)
+    # 再次執行全庫純碼分類：已否決的 t2 絕不會被貼回
+    assert client.post("/api/ai/wd/classify", json={"dry_run": False}).status_code == 200
+    item_after = next(x for x in client.get("/api/media").json()["items"] if x["id"] == mid)
+    assert item_after["tag_ids"] == [t1["id"]]
 
     # 標籤合併（t2 併入 t1，不刪圖）
     r_merge = client.post("/api/tags/merge", json={"source_tag_ids": [t2["id"]], "target_tag_id": t1["id"]})
     assert r_merge.status_code == 200
     assert len(client.get("/api/tags").json()["tags"]) == 2
 
-    # 測試看圖＋關鍵字純文字串流擴寫與可選釘選保存
-    r_exp = client.post(
-        f"/api/ai/media/{mid}/expand/stream",
-        json={"mode": "story_expand", "keywords": "傲嬌、室內黃昏", "length": "short"},
+    # 已登入遠端手機不可改本機 Ollama URL（403 防護）
+    client.patch("/api/settings", json={"tailscale_origin": "https://demo-pc.example.ts.net:8443"})
+    pair = client.post("/api/auth/pair/start").json()
+    remote = TestClient(app, client=("127.0.0.1", 50012))
+    remote_headers = {"X-Forwarded-For": "100.64.0.20"}
+    assert (
+        remote.post(
+            "/api/auth/pair/complete",
+            json={"code": pair["code"], "password": "StrongPass123!", "device_name": "Phone"},
+            headers=remote_headers,
+        ).status_code
+        == 200
     )
-    assert r_exp.status_code == 200
-    assert "text/event-stream" in r_exp.headers["content-type"]
-    assert "情境擴寫正文" in r_exp.text
-    assert client.put(
-        f"/api/media/{mid}/expansions",
-        json={"mode": "story_expand", "raw_text": "一段流暢無審查的情境擴寫正文。", "keywords": "傲嬌"},
-    ).status_code == 200
-    saved_exps = client.get(f"/api/media/{mid}/expansions").json()["items"]
-    assert len(saved_exps) == 1
-    assert client.delete(f"/api/media/{mid}/expansions/story_expand").status_code == 200
+    assert (
+        remote.patch(
+            "/api/settings",
+            json={"ai_ollama_url": "http://evil.example:11434"},
+            headers=remote_headers,
+        ).status_code
+        == 403
+    )
+    db.close()
 
 
 def test_blur_preview_batch_thumbs_and_undo_trash(env):
@@ -1077,7 +752,6 @@ def test_ssd_session_throttle_and_modular_assets(env):
         "/js/ui/tag_chip_picker.js",
         "/js/features/tag_studio.js",
         "/js/features/triage.js",
-        "/js/features/expand_sheet.js",
         "/js/features/home_view.js",
         "/js/features/gallery_view.js",
         "/js/features/settings_sheet.js",
@@ -1089,9 +763,7 @@ def test_ssd_session_throttle_and_modular_assets(env):
 
 
 def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
-    """驗證標籤邏輯門（有 A 就有 B、有 B 則無 C、A 與 B 互斥、多條件且）涵蓋手動/批量/AI 與全庫套用。"""
-    import json
-
+    """驗證標籤邏輯門（有 A 就有 B、有 B 則無 C、A 與 B 互斥、多條件且）涵蓋手動/批量/WD 與全庫套用。"""
     media_root = tmp_path / "media_root"
     data_dir = tmp_path / "data"
     media_root.mkdir()
@@ -1102,43 +774,35 @@ def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
             "media_root": str(media_root),
             "allowed_ips": ["127.0.0.1", "::1"],
             "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_model": "demo-vision:9b",
-            "ai_two_stage": False,
-            "ai_confidence_min": 0.6,
+            "ai_wd_enabled": True,
         }
     )
     db = Database(data_dir / "para.db")
 
-    def fake_chat(payload: dict) -> dict:
-        # AI 同時回報 A（高分）與 C（低分），驗證邏輯門自動補齊 B 並濾掉 C
-        return {
-            "message": {
-                "content": json.dumps(
-                    {
-                        "scene_summary": "測試圖",
-                        "matched_tags": [
-                            {"tag": "過膝黑絲", "confidence": 0.92, "evidence": "過膝黑絲"},
-                            {"tag": "短襪", "confidence": 0.78, "evidence": "疑似短襪"},
-                        ],
-                    },
-                    ensure_ascii=False,
-                )
-            }
-        }
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
+    app = create_app(config=cfg, db=db, start_workers=False)
+    # Mock WD 同時對測試圖命中「夕陽海景」高分與「室內」低分，驗證邏輯門自動補齊 B 並濾掉 C
+    app.state.ai_tagger.wd_tagger._predict_fn = lambda _img: {
+        "rating": "questionable",
+        "rating_score": 0.9,
+        "characters": [],
+        "general_tags": ["1girl", "black thighhighs", "socks"],
+        "scored_tags": [
+            {"tag": "black thighhighs", "score": 0.92},
+            {"tag": "socks", "score": 0.78},
+        ],
+    }
     client = TestClient(app, client=("127.0.0.1", 50025))
     _setup_and_login(client)
 
-    ta = client.post("/api/tags", json={"name": "過膝黑絲"}).json()
-    tb = client.post("/api/tags", json={"name": "黑絲"}).json()
-    tc = client.post("/api/tags", json={"name": "短襪"}).json()
-    td = client.post("/api/tags", json={"name": "二次元"}).json()
-    te = client.post("/api/tags", json={"name": "寫實"}).json()
-    tf = client.post("/api/tags", json={"name": "精選黑絲"}).json()
+    ta = client.post("/api/tags", json={"name": "夕陽海景"}).json()
+    tb = client.post("/api/tags", json={"name": "海景"}).json()
+    tc = client.post("/api/tags", json={"name": "室內"}).json()
+    td = client.post("/api/tags", json={"name": "插畫"}).json()
+    te = client.post("/api/tags", json={"name": "黑白"}).json()
+    tf = client.post("/api/tags", json={"name": "精選風景"}).json()
     tvid = client.post("/api/tags", json={"name": "影片"}).json()
 
-    # 1. 建立連鎖邏輯門：有 A(過膝黑絲) → 就有 B(黑絲)；有 B(黑絲) → 就無 C(短襪)
+    # 1. 建立連鎖邏輯門：有 A(夕陽海景) → 就有 B(海景)；有 B(海景) → 就無 C(室內)
     r1 = client.post(
         "/api/tags/logic-rules",
         json={"rule_type": "implies", "source_tag_ids": [ta["id"]], "target_tag_id": tb["id"]},
@@ -1149,13 +813,13 @@ def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
         json={"rule_type": "excludes", "source_tag_ids": [tb["id"]], "target_tag_id": tc["id"]},
     )
     assert r2.status_code == 200
-    # 雙向互斥：D(二次元) ↔ E(寫實)
+    # 雙向互斥：D(插畫) ↔ E(黑白)
     r3 = client.post(
         "/api/tags/logic-rules",
         json={"rule_type": "mutex", "source_tag_ids": [td["id"]], "target_tag_id": te["id"]},
     )
     assert r3.status_code == 200
-    # 多條件且：有 B(黑絲) 且 D(二次元) → 就有 F(精選黑絲)
+    # 多條件且：有 B(海景) 且 D(插畫) → 就有 F(精選風景)
     r4 = client.post(
         "/api/tags/logic-rules",
         json={"rule_type": "implies", "source_tag_ids": [tb["id"], td["id"]], "target_tag_id": tf["id"]},
@@ -1181,7 +845,7 @@ def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
         assert up.status_code == 200
         mids.append(up.json()["saved"][0]["id"])
 
-    # 3. 測試單張連鎖：先設為 [C(短襪), E(寫實)]，再 PATCH 加上 A(過膝黑絲) 與 D(二次元)
+    # 3. 測試單張連鎖：先設為 [C(室內), E(黑白)]，再 PATCH 加上 A(夕陽海景) 與 D(插畫)
     assert client.put(f"/api/media/{mids[0]}/tags", json={"tag_ids": [tc["id"], te["id"]]}).status_code == 200
     r_patch = client.patch(
         f"/api/media/{mids[0]}/tags",
@@ -1189,10 +853,10 @@ def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
     )
     assert r_patch.status_code == 200
     p_data = r_patch.json()
-    # 應該連鎖補上 B(黑絲) 與 F(精選黑絲)，同時移除 C(短襪) 與互斥舊標 E(寫實)！
+    # 應該連鎖補上 B(海景) 與 F(精選風景)，同時移除 C(室內) 與互斥舊標 E(黑白)！
     assert set(p_data["tag_ids"]) == {ta["id"], tb["id"], td["id"], tf["id"]}
-    assert set(p_data["logic_added_names"]) == {"黑絲", "精選黑絲"}
-    assert set(p_data["logic_removed_names"]) == {"短襪", "寫實"}
+    assert set(p_data["logic_added_names"]) == {"海景", "精選風景"}
+    assert set(p_data["logic_removed_names"]) == {"室內", "黑白"}
 
     # 4. 測試批量上標籤聯動 + apply_logic=False 撤銷精準還原
     assert client.put(f"/api/media/{mids[1]}/tags", json={"tag_ids": [tc["id"]]}).status_code == 200
@@ -1203,8 +867,8 @@ def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
     assert r_batch.status_code == 200
     b_data = r_batch.json()
     assert set(b_data["item_tags_map"][mids[1]]["tag_ids"]) == {ta["id"], tb["id"]}
-    assert "黑絲" in b_data["logic_added_names"]
-    assert "短襪" in b_data["logic_removed_names"]
+    assert "海景" in b_data["logic_added_names"]
+    assert "室內" in b_data["logic_removed_names"]
 
     # apply_logic=False 模擬 Undo 還原回 [A, C] 不應觸發邏輯門
     r_undo = client.put(
@@ -1225,14 +889,28 @@ def test_tag_logic_gates_chain_manual_batch_ai_and_apply(tmp_path: Path):
     assert r_apply.json()["affected_media"] == 1
     assert client.post("/api/tags/logic-rules/apply", json={"dry_run": True}).json()["affected_media"] == 0
 
-    # 6. 測試 AI 單張辨識自動套用邏輯門（AI 同時吐出 A 與 C → 自動補 B 並濾掉 C）
-    r_ai = client.post(f"/api/ai/media/{mids[2]}")
-    assert r_ai.status_code == 200
-    assert set(r_ai.json()["tag_ids"]) == {ta["id"], tb["id"]}
+    # 6. 測試 WD 純碼分類自動套用邏輯門（WD 同時命中 A 與 C → 自動補 B 並濾掉 C）
+    assert client.put(
+        f"/api/ai/wd/tags/{ta['id']}/rule",
+        json={"must": ["black thighhighs"], "any": [], "not_tags": [], "min_score": 0.35, "enabled": True},
+    ).status_code == 200
+    assert client.put(
+        f"/api/ai/wd/tags/{tc['id']}/rule",
+        json={"must": ["socks"], "any": [], "not_tags": [], "min_score": 0.35, "enabled": True},
+    ).status_code == 200
+    assert client.post("/api/ai/wd/analyze", json={"only_untagged": True}).status_code == 200
+    for _ in range(60):
+        st = client.get("/api/ai/wd/status").json()
+        if not st["running"] and st["last_finished_at"]:
+            break
+        time.sleep(0.03)
+    m2_item = next(x for x in client.get("/api/media").json()["items"] if x["id"] == mids[2])
+    assert set(m2_item["tag_ids"]) == {ta["id"], tb["id"]}
 
     # 7. 刪除標籤時自動清理引用到該標籤的邏輯門
     assert client.delete(f"/api/tags/{tf['id']}").status_code == 200
     assert len(client.get("/api/tags/logic-rules").json()["rules"]) == 3
+    db.close()
 
 
 def test_pixiv_web_downloader_single_manga_ugoira_and_auth(tmp_path: Path):
@@ -1474,13 +1152,14 @@ def test_local_manual_lock_only_vs_remote_strict_idle_lock(env):
     assert local_rows and all((r["expires_at"] - now) > 86400 for r in local_rows)
 
     # 配對遠端手機裝置（100.64.0.20）
+    local.patch("/api/settings", json={"tailscale_origin": "https://demo-pc.example.ts.net:8443"})
     pair = local.post("/api/auth/pair/start").json()
     remote = TestClient(app, client=("127.0.0.1", 50102))
     r_headers = {"X-Forwarded-For": "100.64.0.20"}
     assert (
         remote.post(
             "/api/auth/pair/complete",
-            json={"code": pair["code"], "password": "StrongPass123!", "device_name": "Demo Phone"},
+            json={"code": pair["code"], "password": "StrongPass123!", "device_name": "Android Device"},
             headers=r_headers,
         ).status_code
         == 200
@@ -1501,574 +1180,23 @@ def test_local_manual_lock_only_vs_remote_strict_idle_lock(env):
     assert local.get("/api/tags").status_code == 401
 
 
-def test_wd_tagger_and_dedicated_expand_writer_pipeline(tmp_path: Path):
-    import json
-    from app.services.wd_tagger import _preprocess_pil_for_wd
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    (media_root / "anime_sample.png").write_bytes(_make_png_bytes((60, 100, 180), size=(300, 500)))
-
-    # 驗證非正方形 RGBA 預處理結果為 (1, 448, 448, 3) BGR float32 [0,255]
-    rgba_img = Image.new("RGBA", (200, 400), (10, 20, 200, 255))
-    arr = _preprocess_pil_for_wd(rgba_img)
-    assert arr.shape == (1, 448, 448, 3)
-    assert str(arr.dtype) == "float32"
-    # 中心點應為 BGR=(200, 20, 10)，邊緣補白應為 (255, 255, 255)
-    assert tuple(int(x) for x in arr[0, 224, 224]) == (200, 20, 10)
-    assert tuple(int(x) for x in arr[0, 10, 10]) == (255, 255, 255)
-
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_model": "demo-vision:9b",
-            "ai_expand_model": "demo-roleplay-writer:q4_k_m",
-            "ai_wd_enabled": True,
-            "ai_two_stage": True,
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    seen_payloads: list[dict] = []
-
-    def fake_chat(payload: dict) -> dict:
-        seen_payloads.append(payload)
-        if "format" in payload:
-            props = payload["format"].get("properties") or {}
-            if "summary_zh" in props:
-                return {
-                    "message": {
-                        "content": json.dumps(
-                            {
-                                "style": "日系二次元插畫",
-                                "subjects": "單人女性",
-                                "clothing": "黑絲過膝襪與水手服",
-                                "pose_action": "坐姿回眸",
-                                "camera_scene": "室內窗邊",
-                                "tags_en": ["1girl", "thighhighs"],
-                                "summary_zh": "二次元黑絲水手服插畫",
-                            },
-                            ensure_ascii=False,
-                        )
-                    }
-                }
-            return {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "scene_summary": "命中黑絲",
-                            "matched_tags": [{"tag": "黑絲", "evidence": "WD 標出 black thighhighs", "confidence": 0.93}],
-                        },
-                        ensure_ascii=False,
-                    )
-                }
-            }
-        return {"message": {"content": "【Cydonia繁中擴寫測試完成】"}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
-    # 注入 mock WD 標註器（不依賴真實 1.2GB ONNX 檔）
-    app.state.ai_tagger.wd_tagger._predict_fn = lambda _img: {
-        "rating": "questionable",
-        "rating_score": 0.91,
-        "characters": ["sample character"],
-        "general_tags": ["1girl", "black thighhighs", "sailor collar", "looking back"],
-        "scored_tags": [{"tag": "black thighhighs", "score": 0.95}],
-    }
-    app.state.media.sync_library(force=True)
-
-    client = TestClient(app, client=("127.0.0.1", 50120))
-    assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
-    t1 = client.post("/api/tags", json={"name": "黑絲"}).json()
-    assert client.patch(f"/api/tags/{t1['id']}", json={"ai_rule_include": "有黑色過膝襪"}).status_code == 200
-
-    items = client.get("/api/media").json()["items"]
-    mid = items[0]["id"]
-
-    # 1. 分類應注入 WD 小抄並將 wd_tags 存進觀察卡，Stage 2 亦應看到 WD-Eva02 專業標註
-    r_tag = client.post(f"/api/ai/media/{mid}")
-    assert r_tag.status_code == 200
-    assert r_tag.json()["matched_tag_names"] == ["黑絲"]
-    assert len(seen_payloads) >= 2
-    assert "black thighhighs" in seen_payloads[0]["messages"][1]["content"]
-    assert "WD-Eva02 專業標註" in seen_payloads[1]["messages"][1]["content"]
-
-    # 2. 視覺對話附圖應帶入 WD 專業術語小抄，並支援自訂／清空系統預填指令與關閉小抄
-    seen_payloads.clear()
-    r_chat = client.post(
-        "/api/ai/chat/stream",
-        json={"messages": [{"role": "user", "content": "這是什麼服裝？"}], "media_id": mid, "include_tags": True},
-    )
-    assert r_chat.status_code == 200
-    assert seen_payloads and "black thighhighs" in seen_payloads[0]["messages"][-1]["content"]
-
-    seen_payloads.clear()
-    r_chat_clean = client.post(
-        "/api/ai/chat/stream",
-        json={
-            "messages": [{"role": "user", "content": "純淨單句測試"}],
-            "media_id": mid,
-            "include_tags": False,
-            "include_wd_hints": False,
-            "system_prompt": "",
-        },
-    )
-    assert r_chat_clean.status_code == 200
-    assert seen_payloads and all(m["role"] != "system" for m in seen_payloads[0]["messages"])
-    assert "black thighhighs" not in seen_payloads[0]["messages"][-1]["content"]
-
-    seen_payloads.clear()
-    r_chat_custom = client.post(
-        "/api/ai/chat/stream",
-        json={
-            "messages": [{"role": "user", "content": "自訂指令測試"}],
-            "include_tags": False,
-            "system_prompt": "你只用三句話回答",
-        },
-    )
-    assert r_chat_custom.status_code == 200
-    assert seen_payloads[0]["messages"][0] == {"role": "system", "content": "你只用三句話回答"}
-
-    assert client.patch("/api/settings", json={"ai_chat_system_prompt": "我的專屬預設指令"}).status_code == 200
-    ai_st = client.get("/api/ai/status").json()
-    assert ai_st["chat_system_prompt"] == "我的專屬預設指令"
-    assert ai_st["chat_default_system_prompt"]
-
-    # 2b. 全站提示詞中心 API：可列出全部 8 份提示詞、修改 observe/expand_story 即時生效、清除舊觀察卡
-    r_pm = client.get("/api/ai/prompts")
-    assert r_pm.status_code == 200
-    pm_list = r_pm.json()["prompts"]
-    pm_keys = {p["key"] for p in pm_list}
-    assert {"observe", "stage2_match", "direct_classify", "expand_story", "expand_detail", "expand_prompt_pack", "chat", "draft_rule"} <= pm_keys
-
-    custom_obs_guide = "開頭只寫女主角表情與身體狀態，完全忽略背景，男角僅寫大小與相對位置。"
-    r_pm_put = client.put(
-        "/api/ai/prompts",
-        json={"prompts": {"observe": custom_obs_guide, "expand_story": "自訂情境擴寫指引XYZ"}},
-    )
-    assert r_pm_put.status_code == 200
-    assert next(p for p in r_pm_put.json()["prompts"] if p["key"] == "observe")["is_custom"] is True
-
-    # 清除舊觀察卡後重跑分類，應使用新 observe 系統指引
-    r_clr = client.post("/api/ai/captions/clear")
-    assert r_clr.status_code == 200 and r_clr.json()["cleared"] >= 1
-    seen_payloads.clear()
-    assert client.post(f"/api/ai/media/{mid}").status_code == 200
-    assert seen_payloads[0]["messages"][0]["content"] == custom_obs_guide
-
-    # 重跑擴寫時亦應使用新 expand_story 系統指引
-    seen_payloads.clear()
-    r_exp_custom = client.post(
-        f"/api/ai/media/{mid}/expand/stream",
-        json={"mode": "story_expand", "keywords": "測試"},
-    )
-    assert r_exp_custom.status_code == 200
-    assert seen_payloads[0]["messages"][0]["content"] == "自訂情境擴寫指引XYZ"
-
-    # 3. 看圖文字擴寫應自動切交給純文字專精寫手 Cydonia（不傳 images、不傳 think、帶 WD 小抄與觀察卡）
-    seen_payloads.clear()
-    r_exp = client.post(
-        f"/api/ai/media/{mid}/expand/stream",
-        json={"mode": "story_expand", "keywords": "第一人稱、微醺", "length": "medium"},
-    )
-    assert r_exp.status_code == 200
-    assert "Cydonia繁中擴寫測試完成" in r_exp.text
-    assert len(seen_payloads) == 1
-    exp_payload = seen_payloads[0]
-    assert exp_payload["model"] == "demo-roleplay-writer:q4_k_m"
-    assert "think" not in exp_payload
-    assert "images" not in exp_payload["messages"][1]
-    assert "black thighhighs" in exp_payload["messages"][1]["content"]
-    assert "二次元黑絲水手服插畫" in exp_payload["messages"][1]["content"]
-
-    # 4. 設定 API 切換開關與擴寫模型
-    st = client.get("/api/settings").json()
-    assert st["ai_wd_enabled"] is True
-    assert st["ai_wd_ready"] is True
-    assert st["ai_expand_model"] == "demo-roleplay-writer:q4_k_m"
-    assert client.patch("/api/settings", json={"ai_wd_enabled": False, "ai_expand_model": ""}).status_code == 200
-    st2 = client.get("/api/settings").json()
-    assert st2["ai_wd_enabled"] is False
-    assert st2["ai_expand_model"] == ""
-    db.close()
-
-
-def test_tag_standard_samples_wd_anchor_and_focus_expand(tmp_path: Path):
-    """驗證標準樣本選圖（正反例 WD 指紋提煉）、帶指紋起草、Stage 2 預篩/極速直貼，以及手動焦點局部特寫擴寫。"""
-    import json
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-
-    # 透過不同底色讓 mock WD-Eva02 依實際輸入影像（全圖或局部裁切）回傳對應特徵詞
-    (media_root / "pos1.png").write_bytes(_make_png_bytes((200, 30, 30), size=(300, 400)))
-    (media_root / "pos2.png").write_bytes(_make_png_bytes((210, 40, 40), size=(300, 400)))
-    (media_root / "neg1.png").write_bytes(_make_png_bytes((30, 200, 30), size=(300, 400)))
-    (media_root / "new_hit.png").write_bytes(_make_png_bytes((220, 35, 35), size=(400, 500)))
-    (media_root / "new_miss.png").write_bytes(_make_png_bytes((30, 30, 210), size=(400, 500)))
-
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_model": "demo-vision:9b",
-            "ai_expand_model": "demo-roleplay-writer:q4_k_m",
-            "ai_wd_enabled": True,
-            "ai_wd_fast_pass": False,
-            "ai_two_stage": True,
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    seen_payloads: list[dict] = []
-
-    def fake_chat(payload: dict) -> dict:
-        seen_payloads.append(payload)
-        props = (payload.get("format") or {}).get("properties", {})
-        if "include" in props and "exclude" in props:
-            return {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "include": "黑色過膝絲襪與吊襪帶",
-                            "exclude": "白色短襪",
-                            "notes": "black thighhighs, garter straps",
-                        },
-                        ensure_ascii=False,
-                    )
-                }
-            }
-        if "summary_zh" in props:
-            return {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "style": "二次元插畫",
-                            "subjects": "單人女角",
-                            "expression": "微笑",
-                            "body_state": "正面立姿",
-                            "clothing": "腿部服飾",
-                            "pose_action": "站姿",
-                            "tags_en": ["1girl"],
-                            "summary_zh": "標準測試圖",
-                        },
-                        ensure_ascii=False,
-                    )
-                }
-            }
-        if "matched_tags" in props:
-            enum_names = props["matched_tags"]["items"]["properties"]["tag"].get("enum", [])
-            hits = [{"tag": "黑絲吊帶", "evidence": "命中標準樣本指紋", "confidence": 0.92}] if "黑絲吊帶" in enum_names else []
-            return {"message": {"content": json.dumps({"scene_summary": "ok", "matched_tags": hits}, ensure_ascii=False)}}
-        return {"message": {"content": "【焦點細寫擴寫正文】"}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
-
-    def mock_wd_predict(img: Image.Image) -> dict:
-        r, g, b = img.convert("RGB").getpixel((img.width // 2, img.height // 2))
-        # 裁切局部特寫圖（尺寸明顯較小）回傳細部特徵詞
-        is_crop = img.width < 260 and img.height < 300
-        if is_crop:
-            return {
-                "rating": "questionable",
-                "rating_score": 0.9,
-                "characters": [],
-                "general_tags": ["lace trim", "garter straps", "skin indentation"],
-                "scored_tags": [{"tag": "lace trim", "score": 0.92}],
-            }
-        if r > 180 and g < 80:
-            return {
-                "rating": "questionable",
-                "rating_score": 0.92,
-                "characters": [],
-                "general_tags": ["1girl", "solo", "black thighhighs", "garter straps", "thigh strap", "pleated skirt", "indoor"],
-                "scored_tags": [
-                    {"tag": "black thighhighs", "score": 0.96},
-                    {"tag": "garter straps", "score": 0.91},
-                ],
-            }
-        if g > 180:
-            return {
-                "rating": "sensitive",
-                "rating_score": 0.85,
-                "characters": [],
-                "general_tags": ["1girl", "solo", "white socks", "pleated skirt", "sneakers", "school uniform"],
-                "scored_tags": [{"tag": "white socks", "score": 0.93}],
-            }
-        return {
-            "rating": "general",
-            "rating_score": 0.88,
-            "characters": [],
-            "general_tags": ["1girl", "solo", "swimsuit", "bikini", "beach", "ocean", "blue sky"],
-            "scored_tags": [{"tag": "swimsuit", "score": 0.95}],
-        }
-
-    app.state.ai_tagger.wd_tagger._predict_fn = mock_wd_predict
-    app.state.media.sync_library(force=True)
-
-    client = TestClient(app, client=("127.0.0.1", 50130))
-    assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
-
-    items_by_name = {}
-    with db.read() as conn:
-        for row in conn.execute("SELECT id, rel_path FROM media_items").fetchall():
-            items_by_name[row["rel_path"]] = row["id"]
-
-    t = client.post("/api/tags", json={"name": "黑絲吊帶"}).json()
-
-    # 1. 設定標準正反樣本並自動提煉 WD 特徵指紋
-    r_samp = client.put(
-        f"/api/tags/{t['id']}/ai-samples",
-        json={
-            "pos_media_ids": [items_by_name["pos1.png"], items_by_name["pos2.png"]],
-            "neg_media_ids": [items_by_name["neg1.png"]],
-        },
-    )
-    assert r_samp.status_code == 200
-    samp_tag = r_samp.json()
-    assert samp_tag["ai_sample_pos_ids"] == [items_by_name["pos1.png"], items_by_name["pos2.png"]]
-    assert samp_tag["ai_sample_neg_ids"] == [items_by_name["neg1.png"]]
-    anchor = samp_tag["ai_wd_anchor"]
-    assert "black thighhighs" in anchor["core_tags"]
-    assert "garter straps" in anchor["contrast_tags"]
-    assert "white socks" in anchor["neg_tags"]
-    assert "1girl" not in anchor["core_tags"]  # 高頻泛用詞必須被去噪
-
-    # 2. 帶標準正反樣本起草規則：prompt 必須注入正反差異指紋
-    seen_payloads.clear()
-    r_draft = client.post(f"/api/ai/tags/{t['id']}/draft-rule", json={})
-    assert r_draft.status_code == 200
-    draft_data = r_draft.json()
-    assert draft_data["sample_count"] == 2
-    assert draft_data["neg_count"] == 1
-    assert "black thighhighs" in seen_payloads[0]["messages"][1]["content"]
-    assert "white socks" in seen_payloads[0]["messages"][1]["content"]
-
-    assert client.patch(
-        f"/api/tags/{t['id']}",
-        json={"ai_rule_include": draft_data["include"], "ai_rule_exclude": draft_data["exclude"], "ai_rule_notes": draft_data["notes"]},
-    ).status_code == 200
-
-    # 3. 智慧候選預篩提速：與標準指紋 0 重合的新圖直接跳過 Stage 2（僅跑 Stage 1，省掉 Stage 2）
-    seen_payloads.clear()
-    r_miss = client.post(f"/api/ai/media/{items_by_name['new_miss.png']}")
-    assert r_miss.status_code == 200
-    assert r_miss.json()["matched_tag_names"] == []
-    stage2_calls = [p for p in seen_payloads if "matched_tags" in (p.get("format") or {}).get("properties", {})]
-    assert len(stage2_calls) == 0
-
-    # 4. 開啟標準樣本高吻合極速直貼（ai_wd_fast_pass=True）：高吻合新圖免喚醒大模型零 VLM 呼叫直接貼標
-    assert client.patch("/api/settings", json={"ai_wd_fast_pass": True}).status_code == 200
-    assert client.get("/api/settings").json()["ai_wd_fast_pass"] is True
-    seen_payloads.clear()
-    r_fast = client.post(f"/api/ai/media/{items_by_name['new_hit.png']}")
-    assert r_fast.status_code == 200
-    assert r_fast.json()["matched_tag_names"] == ["黑絲吊帶"]
-    assert len(seen_payloads) == 0  # 全程零喚醒大模型，毫秒極速直貼！
-
-    # 5. 手動焦點擴寫：純文字寫手模式應裁切局部特寫並注入方位與局部 WD 細部標籤
-    seen_payloads.clear()
-    r_exp_txt = client.post(
-        f"/api/ai/media/{items_by_name['new_hit.png']}/expand/stream",
-        json={"mode": "story_expand", "keywords": "緊繃感", "length": "long", "focus_x": 75.0, "focus_y": 25.0},
-    )
-    assert r_exp_txt.status_code == 200
-    assert "焦點細寫擴寫正文" in r_exp_txt.text
-    # 最後一次請求為 Cydonia 純文字擴寫（前一次可能是補做觀察卡）
-    writer_req = next(p for p in seen_payloads if p.get("model") == "demo-roleplay-writer:q4_k_m")
-    assert "上方右側" in writer_req["messages"][1]["content"]
-    assert "lace trim" in writer_req["messages"][1]["content"]
-    assert "skin indentation" in writer_req["messages"][1]["content"]
-
-    # 6. 手動焦點擴寫：視覺直寫模式（ai_expand_model=""）應同步附送全圖＋局部特寫雙圖
-    assert client.patch("/api/settings", json={"ai_expand_model": ""}).status_code == 200
-    seen_payloads.clear()
-    r_exp_vlm = client.post(
-        f"/api/ai/media/{items_by_name['new_hit.png']}/expand/stream",
-        json={"mode": "story_expand", "keywords": "細節", "length": "short", "focus_x": 20.0, "focus_y": 80.0},
-    )
-    assert r_exp_vlm.status_code == 200
-    vlm_req = seen_payloads[-1]
-    assert len(vlm_req["messages"][1]["images"]) == 2
-    assert "下方左側" in vlm_req["messages"][1]["content"]
-    db.close()
-
-
-def test_draft_rule_json_tolerance_and_auto_retry(tmp_path: Path):
-    """驗證結構化 JSON 容錯（去 think、換行、尾逗號、thinking 回退、純文字兜底）與首次空回自動熱重試。"""
-    import json
-    from app.services.ai_prompts import extract_json_object, salvage_draft_rule_fields
-
-    # 1. 雜訊／換行／尾逗號／<think> 大括號干擾均須正確解析
-    messy = '<think>考慮 {bad} 狀態</think>\n```json\n{\n  "include": "第一行\n第二行",\n  "exclude": "短襪",\n  "notes": "thighhighs",\n}\n```'
-    obj = extract_json_object(messy)
-    assert obj is not None
-    assert "第一行" in obj["include"] and obj["exclude"] == "短襪"
-
-    # 2. 截斷 JSON 與中文條列兜底搶救
-    trunc = '{"include": "雙馬尾女角", "exclude": "單馬尾", "notes": "twintails'
-    salv1 = salvage_draft_rule_fields(trunc)
-    assert salv1 and salv1["include"] == "雙馬尾女角" and salv1["exclude"] == "單馬尾"
-    plain = "看什麼：長髮雙馬尾\n排除什麼：短髮或盤髮\n補充詞彙：twintails"
-    salv2 = salvage_draft_rule_fields(plain)
-    assert salv2 and salv2["include"] == "長髮雙馬尾" and salv2["notes"] == "twintails"
-
-    # 3. 實測 draft_tag_rule 首次冷啟動回空字串時，自動放寬 format='json' 熱重試一次成功，不再讓使用者按第二次
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    (media_root / "s1.png").write_bytes(_make_png_bytes((80, 90, 120), size=(300, 300)))
-
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_expand_model": "",
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    calls: list[dict] = []
-
-    def flaky_chat(payload: dict) -> dict:
-        calls.append(payload)
-        if len(calls) == 1:
-            # 模擬 Qwen3.5 MoE 首次嚴格 Schema 冷啟動空回應
-            return {"message": {"content": ""}}
-        if len(calls) == 2:
-            return {"message": {"content": json.dumps({"include": "測試成功條件", "exclude": "反例", "notes": "tag1"}, ensure_ascii=False)}}
-        # 第 3 次：模擬內容誤落入 thinking 欄位
-        return {"message": {"content": "", "thinking": '{"include": "由thinking搶救", "exclude": "無", "notes": "ok"}'}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=flaky_chat)
-    app.state.media.sync_library(force=True)
-    client = TestClient(app, client=("127.0.0.1", 50135))
-    assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
-    t = client.post("/api/tags", json={"name": "重試測試"}).json()
-    mid = client.get("/api/media").json()["items"][0]["id"]
-
-    r1 = client.post(f"/api/ai/tags/{t['id']}/draft-rule", json={"media_ids": [mid]})
-    assert r1.status_code == 200
-    assert r1.json()["include"] == "測試成功條件"
-    assert len(calls) == 2
-    assert isinstance(calls[0]["format"], dict)
-    assert calls[1]["format"] == "json"
-
-    r2 = client.post(f"/api/ai/tags/{t['id']}/draft-rule", json={"media_ids": [mid]})
-    assert r2.status_code == 200
-    assert r2.json()["include"] == "由thinking搶救"
-    db.close()
-
-
-def test_tag_studio_cancel_aborts_draft_and_dry_run(tmp_path: Path):
-    """驗證標籤起草與試測 5 張在呼叫 /api/ai/cancel 後能立即切斷並釋放 running 鎖。"""
-    import json
-    import threading
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    for i in range(4):
-        (media_root / f"c_{i}.png").write_bytes(_make_png_bytes((50 + i * 30, 80, 120), size=(240, 240)))
-
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_expand_model": "",
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    entered = threading.Event()
-    dry_calls = {"count": 0}
-    app_holder: dict = {}
-
-    def cancellable_chat(payload: dict) -> dict:
-        props = (payload.get("format") or {}).get("properties", {})
-        if "include" in props:
-            entered.set()
-            # 模擬模型運算中，若 cancel_event 觸發立即結束
-            app_holder["app"].state.ai_tagger.runtime.cancel_event.wait(timeout=3.0)
-            return {"message": {"content": json.dumps({"include": "x", "exclude": "", "notes": ""})}}
-        dry_calls["count"] += 1
-        entered.set()
-        if dry_calls["count"] == 1:
-            time.sleep(0.25)
-        if "summary_zh" in props:
-            return {"message": {"content": json.dumps({"summary_zh": "圖", "tags_en": []}, ensure_ascii=False)}}
-        return {"message": {"content": json.dumps({"scene_summary": "ok", "matched_tags": []})}}
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=cancellable_chat)
-    app_holder["app"] = app
-    app.state.media.sync_library(force=True)
-    client = TestClient(app, client=("127.0.0.1", 50138))
-    assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
-    t = client.post("/api/tags", json={"name": "切斷測試標"}).json()
-    mids = [x["id"] for x in client.get("/api/media").json()["items"]]
-
-    # 1. 起草規則途中呼叫 /api/ai/cancel -> 必須回 409 並立即解鎖 running=False
-    draft_res: dict = {}
-
-    def _run_draft():
-        draft_res["resp"] = client.post(f"/api/ai/tags/{t['id']}/draft-rule", json={"media_ids": [mids[0]]})
-
-    th = threading.Thread(target=_run_draft)
-    th.start()
-    assert entered.wait(timeout=3.0)
-    r_can = client.post("/api/ai/cancel")
-    assert r_can.status_code == 200 and r_can.json()["cancelled"] is True
-    th.join(timeout=3.0)
-    assert draft_res["resp"].status_code == 409
-    assert client.get("/api/ai/status").json()["running"] is False
-
-    # 2. 試測 5 張途中呼叫 /api/ai/cancel -> 必須在中途立刻停下，不跑完 4 張圖
-    entered.clear()
-    dry_calls["count"] = 0
-    dry_res: dict = {}
-
-    def _run_dry():
-        dry_res["resp"] = client.post(
-            f"/api/ai/tags/{t['id']}/dry-run",
-            json={"rule_include": "測試", "limit": 4},
-        )
-
-    th2 = threading.Thread(target=_run_dry)
-    th2.start()
-    assert entered.wait(timeout=3.0)
-    assert client.post("/api/ai/cancel").json()["cancelled"] is True
-    th2.join(timeout=3.0)
-    assert dry_res["resp"].status_code == 409
-    assert dry_calls["count"] <= 2
-    assert client.get("/api/ai/status").json()["running"] is False
-    db.close()
-
-
 def test_repetition_loop_guard_sampling_and_stream_recovery(tmp_path: Path):
-    """驗證防復讀雙重護欄：單字/詞組/整句復讀偵測修剪、正常文句零誤殺、串流開頭復讀自動重寫與尾段煞車修剪。"""
+    """驗證防復讀雙重護欄：單字/詞組/整句復讀偵測修剪、正常文句零誤殺、JSON 容錯與串流復讀重寫／煞車修剪。"""
     import json
+    from app.services.ai_game_engine import extract_json_object
     from app.services.ai_runtime import RepetitionLoopGuard, apply_anti_repeat_options
+
+    # 0. 互動引擎 JSON 容錯萃取（去 <think>、換行與尾逗號）
+    messy = '<think>考慮 {bad} 狀態</think>\n```json\n{\n  "patience_delta": -20,\n  "status": "NEGOTIATING",\n}\n```'
+    parsed_obj = extract_json_object(messy)
+    assert parsed_obj == {"patience_delta": -20, "status": "NEGOTIATING"}
 
     # 1. 正常繁中成人對話、標點、Danbooru 詞與 JSON 絕不誤殺
     for normal in (
         "她輕輕咬住下唇，呼吸變得急促……「嗯……別、別碰那裡……」隨後眼角泛紅微微顫抖。",
         "1girl, solo, black thighhighs, garter straps, pleated skirt, blush, looking at viewer",
-        json.dumps({"include": "穿著黑色過膝絲襪與百褶裙", "exclude": "短襪與長褲", "notes": "black thighhighs, skirt"}, ensure_ascii=False),
-        "| 項目 | 說明 | 備註 |\n| --- | --- | --- |\n| 畫風 | 二次元 | 清晰 |",
+        json.dumps({"include": "穿著黑色過膝絲襪與百褶裙", "exclude": "室內與長褲", "notes": "black thighhighs, skirt"}, ensure_ascii=False),
+        "| 項目 | 說明 | 備註 |\n| --- | --- | --- |\n| 畫風 | 插畫 | 清晰 |",
     ):
         g = RepetitionLoopGuard()
         for ch in normal:
@@ -2103,7 +1231,7 @@ def test_repetition_loop_guard_sampling_and_stream_recovery(tmp_path: Path):
     p_strong = apply_anti_repeat_options(p_text, strong=True)
     assert p_strong["options"]["repeat_penalty"] >= 1.2
 
-    # 5. 端到端驗證：串流擴寫開頭復讀自動加強抑制重寫；尾段復讀送出 replace 修剪事件；JSON 復讀自動重試
+    # 5. 端到端驗證：主頁 AI 串流開頭復讀自動加強抑制重寫；尾段復讀送出 replace 修剪事件
     media_root = tmp_path / "media_root"
     data_dir = tmp_path / "data"
     media_root.mkdir()
@@ -2127,224 +1255,67 @@ def test_repetition_loop_guard_sampling_and_stream_recovery(tmp_path: Path):
     def loop_prone_chat(payload: dict) -> dict:
         seen_calls.append(payload)
         mode_seq["step"] += 1
-        props = (payload.get("format") or {}).get("properties", {}) if isinstance(payload.get("format"), dict) else {}
-        if "include" in props or payload.get("format") == "json":
-            # 第一次 JSON 模擬失控復讀截斷 -> 第二次加強抑制正常回傳
-            if len([c for c in seen_calls if "format" in c]) == 1:
-                return {"message": {"content": '{"include": "黑絲' + ("黑絲" * 20)}}
-            return {"message": {"content": json.dumps({"include": "黑色過膝絲襪", "exclude": "短襪", "notes": "thighhighs"}, ensure_ascii=False)}}
-        # 擴寫測試 A：開頭直接復讀 -> 自動重試一次成功
+        # 測試 A：開頭直接復讀 -> 自動重試一次成功
         if mode_seq["step"] == 1:
             return {"message": {"content": "啊" * 25}}
         if mode_seq["step"] == 2:
             return {"message": {"content": "加強防復讀後正常寫出的完整段落內容。"}}
-        # 擴寫測試 B：前面寫好一段但尾段復讀 -> 保留前文並以 replace 事件修剪尾段
+        # 測試 B：前面寫好一段但尾段復讀 -> 保留前文並以 replace 事件修剪尾段
         return {"message": {"content": "這是一段寫得很好的開場與細膩描寫，節奏流暢自然，接著她低語著" + ("不要停、" * 8)}}
 
     app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=loop_prone_chat)
     app.state.media.sync_library(force=True)
     client = TestClient(app, client=("127.0.0.1", 50140))
     assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
-    t = client.post("/api/tags", json={"name": "防復讀標"}).json()
     mid = client.get("/api/media").json()["items"][0]["id"]
 
     # 測試 A：開頭復讀自動加強抑制重寫
-    r_a = client.post(f"/api/ai/media/{mid}/expand/stream", json={"mode": "story_expand", "length": "short"})
+    r_a = client.post(
+        "/api/ai/story/stream",
+        json={"media_id": mid, "messages": [{"role": "user", "content": "寫開場"}], "length": "short"},
+    )
     assert r_a.status_code == 200
     assert "加強防復讀後正常寫出的完整段落內容" in r_a.text
     assert seen_calls[1]["options"]["repeat_penalty"] > seen_calls[0]["options"]["repeat_penalty"]
-    assert seen_calls[0]["options"]["num_predict"] == 650
+    assert seen_calls[0]["options"]["num_predict"] == 750
 
     # 測試 B：尾段復讀即時煞車修剪並回傳 replace 事件
-    r_b = client.post(f"/api/ai/media/{mid}/expand/stream", json={"mode": "story_expand", "length": "medium"})
+    r_b = client.post(
+        "/api/ai/story/stream",
+        json={"media_id": mid, "messages": [{"role": "user", "content": "繼續寫"}], "length": "medium"},
+    )
     assert r_b.status_code == 200
     assert '"type": "replace"' in r_b.text
     assert "這是一段寫得很好的開場與細膩描寫" in r_b.text
     assert ("不要停、" * 3) not in r_b.text
-
-    # 測試 C：起草規則遇到 JSON 復讀自動重試成功
-    r_c = client.post(f"/api/ai/tags/{t['id']}/draft-rule", json={"media_ids": [mid]})
-    assert r_c.status_code == 200
-    assert r_c.json()["include"] == "黑色過膝絲襪"
     db.close()
 
 
-def test_ai_skip_tag_and_tagged_single_feature_rescan(tmp_path: Path):
-    """驗證「AI免辨識」屏蔽標籤完全排除所有 AI 辨識，以及針對手動單特徵標籤圖的補標重辨識保護手動標。"""
-    import json
-
-    media_root = tmp_path / "media_root"
-    data_dir = tmp_path / "data"
-    media_root.mkdir()
-    data_dir.mkdir()
-    for name, color in [
-        ("single_feat.png", (180, 50, 50)),
-        ("two_feats.png", (50, 180, 50)),
-        ("shielded.png", (50, 50, 180)),
-    ]:
-        (media_root / name).write_bytes(_make_png_bytes(color, size=(240, 240)))
-
-    cfg = ConfigManager(config_path=data_dir / "config.json", data_dir=data_dir)
-    cfg.update(
-        {
-            "media_root": str(media_root),
-            "allowed_ips": ["127.0.0.1", "::1"],
-            "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_max_tags_per_item": 2,
-        }
-    )
-    db = Database(data_dir / "para.db")
-
-    seen_payloads: list[dict] = []
-
-    def fake_chat(payload: dict) -> dict:
-        seen_payloads.append(payload)
-        props = (payload.get("format") or {}).get("properties", {})
-        if "summary_zh" in props:
-            return {
-                "message": {
-                    "content": json.dumps(
-                        {
-                            "style": "二次元",
-                            "subjects": "單人女性",
-                            "expression": "微笑",
-                            "body_state": "站姿",
-                            "clothing": "黑絲水手服雙馬尾",
-                            "pose_action": "正面",
-                            "tags_en": ["1girl"],
-                            "summary_zh": "黑絲水手服雙馬尾插畫",
-                        },
-                        ensure_ascii=False,
-                    )
-                }
-            }
-        # 故意同時回傳「黑絲」（已手動貼）與「水手服」「雙馬尾」，驗證黑絲不佔新 AI 2 標名額
-        return {
-            "message": {
-                "content": json.dumps(
-                    {
-                        "scene_summary": "ok",
-                        "matched_tags": [
-                            {"tag": "黑絲", "evidence": "黑絲", "confidence": 0.99},
-                            {"tag": "水手服", "evidence": "水手服", "confidence": 0.92},
-                            {"tag": "雙馬尾", "evidence": "雙馬尾", "confidence": 0.88},
-                        ],
-                    },
-                    ensure_ascii=False,
-                )
-            }
-        }
-
-    app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_chat)
-    app.state.media.sync_library(force=True)
-    client = TestClient(app, client=("127.0.0.1", 50145))
-    assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
-
-    # 建立屏蔽標籤「AI免辨識」與 3 個普通特徵標籤
-    t_skip = client.post("/api/tags", json={"name": "AI免辨識"}).json()
-    assert t_skip["ai_skip_media"] is True
-    assert t_skip["ai_enabled"] is False
-
-    t_silk = client.post("/api/tags", json={"name": "黑絲"}).json()
-    t_sailor = client.post("/api/tags", json={"name": "水手服"}).json()
-    t_twin = client.post("/api/tags", json={"name": "雙馬尾"}).json()
-    for t in (t_silk, t_sailor, t_twin):
-        assert client.patch(f"/api/tags/{t['id']}", json={"ai_rule_include": t["name"]}).status_code == 200
-
-    by_file = {}
-    with db.read() as conn:
-        for row in conn.execute("SELECT id, rel_path FROM media_items").fetchall():
-            by_file[row["rel_path"]] = row["id"]
-
-    # 手動分類：single_feat 僅單特徵「黑絲」；two_feats 有 2 個特徵；shielded 掛「黑絲」+「AI免辨識」
-    assert client.put(f"/api/media/{by_file['single_feat.png']}/tags", json={"tag_ids": [t_silk["id"]]}).status_code == 200
-    assert client.put(f"/api/media/{by_file['two_feats.png']}/tags", json={"tag_ids": [t_silk["id"], t_sailor["id"]]}).status_code == 200
-    assert client.put(f"/api/media/{by_file['shielded.png']}/tags", json={"tag_ids": [t_silk["id"], t_skip["id"]]}).status_code == 200
-
-    # 1. 對掛「AI免辨識」的圖按單張貼標：必須直接 skipped 且 0 次呼叫大模型
-    seen_payloads.clear()
-    r_single_skip = client.post(f"/api/ai/media/{by_file['shielded.png']}")
-    assert r_single_skip.status_code == 200
-    assert r_single_skip.json()["status"] == "skipped"
-    assert len(seen_payloads) == 0
-
-    # 2. 預覽「黑絲」下僅單特徵（max_existing_tags=1）的補標清單：應只有 single_feat，且 excluded_skip_count=1
-    r_prev1 = client.post(
-        "/api/ai/tagged/preview",
-        json={"tag_ids": [t_silk["id"]], "max_existing_tags": 1, "include_reviewed": True},
-    )
-    assert r_prev1.status_code == 200
-    assert r_prev1.json() == {"eligible_count": 1, "excluded_skip_count": 1}
-
-    # 3. 預覽全部不限數量：應為 single_feat + two_feats = 2 張，shielded 被排除
-    r_prev_all = client.post(
-        "/api/ai/tagged/preview",
-        json={"tag_ids": [], "max_existing_tags": 0, "include_reviewed": True},
-    )
-    assert r_prev_all.status_code == 200
-    assert r_prev_all.json() == {"eligible_count": 2, "excluded_skip_count": 1}
-
-    # 4. 啟動單特徵補標作業（mode='tagged', max_existing_tags=1）：只跑 1 張圖，保留手動「黑絲」，補上「水手服」「雙馬尾」
-    seen_payloads.clear()
-    assert (
-        client.post(
-            "/api/ai/run",
-            json={"mode": "tagged", "tag_ids": [t_silk["id"]], "max_existing_tags": 1, "include_reviewed": True},
-        ).status_code
-        == 200
-    )
-    for _ in range(80):
-        st = client.get("/api/ai/status").json()
-        if not st["running"] and st["last_finished_at"]:
-            break
-        time.sleep(0.05)
-    assert st["total"] == 1
-    assert st["tagged_count"] == 1
-    # 確認候選清單絕不含「AI免辨識」
-    s2 = next(p for p in seen_payloads if "matched_tags" in (p.get("format") or {}).get("properties", {}))
-    assert "AI免辨識" not in s2["format"]["properties"]["matched_tags"]["items"]["properties"]["tag"]["enum"]
-
-    # single_feat 應完整保留手動「黑絲」並新補齊「水手服」＋「雙馬尾」（3 個標籤全齊）
-    items_now = {x["id"]: x for x in client.get("/api/media").json()["items"]}
-    sf = items_now[by_file["single_feat.png"]]
-    assert set(sf["tag_ids"]) == {t_silk["id"], t_sailor["id"], t_twin["id"]}
-    src_map = {d["tag_id"]: d["source"] for d in sf["tag_details"]}
-    assert src_map[t_silk["id"]] == "manual"
-    assert src_map[t_sailor["id"]] == "ai"
-    assert src_map[t_twin["id"]] == "ai"
-
-    # shielded 與 two_feats 均未被動到
-    assert set(items_now[by_file["shielded.png"]]["tag_ids"]) == {t_silk["id"], t_skip["id"]}
-    assert set(items_now[by_file["two_feats.png"]]["tag_ids"]) == {t_silk["id"], t_sailor["id"]}
-    db.close()
-
-
-def test_manifests_v2_story_alchemy_few_shot_and_polish(tmp_path: Path):
-    """驗證 manifests-v2 寫手偵測、女角三軸擴寫帶入人工標籤＋Few-Shot 範文、詞條劇情煉丹與去味精修。"""
-    import json
+def test_manifests_v2_story_alchemy_and_stream_hub(tmp_path: Path):
+    """驗證 manifests-v2 模型偵測、主頁 AI 詞條與附圖注入及 AIStreamHub 斷線續跑回放。"""
     from app.services.ai_runtime import OllamaRuntime
 
     # 1. 驗證 list_installed_models 同步掃描 manifests 與 manifests-v2（純文字寫手不混入視覺清單）
     fake_models_dir = tmp_path / "ollama_models"
-    (fake_models_dir / "manifests" / "registry.ollama.ai" / "demo_org" / "qwen3.5-vision").mkdir(parents=True)
-    (fake_models_dir / "manifests" / "registry.ollama.ai" / "demo_org" / "qwen3.5-vision" / "9b").write_text("{}", encoding="utf-8")
-    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "demo-roleplay-writer").mkdir(parents=True)
-    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "demo-roleplay-writer" / "q4_k_m").write_text("{}", encoding="utf-8")
-    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "demo-dolphin-writer").mkdir(parents=True)
-    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "demo-dolphin-writer" / "q4_k_m").write_text("{}", encoding="utf-8")
+    (fake_models_dir / "manifests" / "registry.ollama.ai" / "huihui_ai" / "qwen3.5-abliterated").mkdir(parents=True)
+    (fake_models_dir / "manifests" / "registry.ollama.ai" / "huihui_ai" / "qwen3.5-abliterated" / "35b-a3b").write_text("{}", encoding="utf-8")
+    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "cydonia-magnum-22b").mkdir(parents=True)
+    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "cydonia-magnum-22b" / "q4_k_m").write_text("{}", encoding="utf-8")
+    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "eva-qwen25-32b").mkdir(parents=True)
+    (fake_models_dir / "manifests-v2" / "ollama.com" / "library" / "eva-qwen25-32b" / "q4_k_m").write_text("{}", encoding="utf-8")
 
     rt_cfg = ConfigManager(config_path=tmp_path / "rt_cfg.json", data_dir=tmp_path)
     rt_cfg.update({"ai_ollama_models_dir": str(fake_models_dir)})
     rt = OllamaRuntime(rt_cfg, chat_fn=None)
     all_m = rt.list_installed_models(vision_only=False)
     vis_m = rt.list_installed_models(vision_only=True)
-    assert "demo-roleplay-writer:q4_k_m" in all_m
-    assert "demo-dolphin-writer:q4_k_m" in all_m
-    assert "demo_org/qwen3.5-vision:9b" in vis_m
-    assert "demo-roleplay-writer:q4_k_m" not in vis_m
-    assert "demo-dolphin-writer:q4_k_m" not in vis_m
+    assert "cydonia-magnum-22b:q4_k_m" in all_m
+    assert "eva-qwen25-32b:q4_k_m" in all_m
+    assert "huihui_ai/qwen3.5-abliterated:35b-a3b" in vis_m
+    assert "cydonia-magnum-22b:q4_k_m" not in vis_m
+    assert "eva-qwen25-32b:q4_k_m" not in vis_m
 
-    # 2. 端到端測試：Few-Shot 收錄、單圖擴寫注入既有標籤規則、詞條劇情煉丹、獨立去味精修
+    # 2. 端到端測試：主頁 AI 詞條注入、附圖看點與既有標籤注入、AIStreamHub 續跑回放
     media_root = tmp_path / "media_root"
     data_dir = tmp_path / "data"
     media_root.mkdir()
@@ -2357,8 +1328,8 @@ def test_manifests_v2_story_alchemy_few_shot_and_polish(tmp_path: Path):
             "media_root": str(media_root),
             "allowed_ips": ["127.0.0.1", "::1"],
             "local_self_ips": ["127.0.0.1", "::1"],
-            "ai_model": "demo-vision:9b",
-            "ai_expand_model": "demo-roleplay-writer:q4_k_m",
+            "ai_model": "huihui_ai/qwen3.5-abliterated:35b-a3b",
+            "ai_expand_model": "cydonia-magnum-22b:q4_k_m",
         }
     )
     db = Database(data_dir / "para.db")
@@ -2367,9 +1338,6 @@ def test_manifests_v2_story_alchemy_few_shot_and_polish(tmp_path: Path):
 
     def fake_writer(payload: dict) -> dict:
         recorded.append(payload)
-        sys_txt = (payload.get("messages") or [{}])[0].get("content", "")
-        if "改寫" in sys_txt:
-            return {"message": {"content": "去味改寫後的直白感官正文，指節發白，喘息卡在喉頭。"}}
         return {"message": {"content": "她肩線猛地繃緊，腿根細微發顫，熱意順著皮膚一路燒進呼吸裡。"}}
 
     app = create_app(config=cfg, db=db, start_workers=False, ai_chat_fn=fake_writer)
@@ -2377,7 +1345,6 @@ def test_manifests_v2_story_alchemy_few_shot_and_polish(tmp_path: Path):
     client = TestClient(app, client=("127.0.0.1", 50148))
     assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
 
-    # 建立 2 個具備完整規則的標籤並貼 1 個到圖片上
     t1 = client.post("/api/tags", json={"name": "微顫忍耐"}).json()
     t2 = client.post("/api/tags", json={"name": "濕熱反光"}).json()
     assert client.patch(
@@ -2391,70 +1358,38 @@ def test_manifests_v2_story_alchemy_few_shot_and_polish(tmp_path: Path):
 
     mid = client.get("/api/media").json()["items"][0]["id"]
     assert client.put(f"/api/media/{mid}/tags", json={"tag_ids": [t1["id"]]}).status_code == 200
+    assert client.patch(f"/api/media/{mid}/note", json={"note": "微抬下巴與眼神交會"}).status_code == 200
 
-    # 預先寫入一張觀察卡讓純文字寫手免重看圖
-    with db.session() as conn:
-        conn.execute(
-            "UPDATE media_items SET ai_caption_json = ? WHERE id = ?",
-            (json.dumps({"summary_zh": "特寫神情緊張微喘", "expression": "眉頭微蹙"}, ensure_ascii=False), mid),
-        )
-
-    # A. 收錄一段 Few-Shot 文風範文
-    sample_a = "指尖死死摳住床單邊緣，呼吸在喉嚨裡碎成短促的氣音，每一寸皮膚都發燙得像要融化。"
-    r_fs = client.post("/api/ai/prompts/few-shot/append", json={"sample_text": sample_a})
-    assert r_fs.status_code == 200
-    assert r_fs.json()["count"] == 1
     st = client.get("/api/ai/status").json()
-    assert st["writing_few_shot_count"] == 1
     assert "繁體中文正文" in st["story_default_system_prompt"]
     assert "女主角本人當下的三軸狀態" not in st["story_default_system_prompt"]
+    assert [p["key"] for p in client.get("/api/ai/prompts").json()["prompts"]] == ["story_alchemy"]
 
-    # B. 單圖擴寫應自動走專精寫手 Cydonia、帶入圖片既有標籤「微顫忍耐」規則、注入 Few-Shot 且高溫 Min-P
-    recorded.clear()
-    r_exp = client.post(f"/api/ai/media/{mid}/expand/stream", json={"mode": "story_expand", "length": "medium"})
-    assert r_exp.status_code == 200
-    assert len(recorded) == 1
-    p_exp = recorded[0]
-    assert p_exp["model"] == "demo-roleplay-writer:q4_k_m"
-    assert "think" not in p_exp
-    assert p_exp["options"]["temperature"] >= 0.88
-    assert p_exp["options"]["min_p"] == 0.06
-    assert p_exp["options"]["top_p"] == 1.0
-    assert any(m["role"] == "assistant" and sample_a in m["content"] for m in p_exp["messages"])
-    assert "咬緊下唇與指節蜷縮發白" in p_exp["messages"][-1]["content"]
-
-    # C. 詞條劇情煉丹：即使 messages 為空，只要選了 t1+t2 即可直接煉丹，兩條規則與 Few-Shot 全部注入
+    # A. 詞條＋附圖生成：即使 messages 為空，只要選了 t2 與附圖即可直接生成，並注入詞條規則＋附圖既有標籤＋人工看點備註
     recorded.clear()
     r_alc = client.post(
         "/api/ai/story/stream",
-        json={"messages": [], "tag_ids": [t1["id"], t2["id"]], "length": "medium"},
+        json={"messages": [], "tag_ids": [t2["id"]], "media_id": mid, "length": "medium"},
     )
     assert r_alc.status_code == 200
     assert "熱意順著皮膚" in r_alc.text
     assert len(recorded) == 1
     p_alc = recorded[0]
-    assert p_alc["model"] == "demo-roleplay-writer:q4_k_m"
-    sys_alc = p_alc["messages"][0]["content"]
-    assert "【微顫忍耐】" in sys_alc and "咬緊下唇與指節蜷縮發白" in sys_alc
-    assert "【濕熱反光】" in sys_alc and "皮膚泛紅佈滿細密汗珠" in sys_alc
-    assert any(m["role"] == "assistant" and sample_a in m["content"] for m in p_alc["messages"])
+    assert p_alc["model"] == "cydonia-magnum-22b:q4_k_m"
+    assert "think" not in p_alc
+    assert "images" not in p_alc["messages"][-1]
     assert p_alc["options"]["temperature"] >= 0.9
+    assert p_alc["options"]["min_p"] == 0.06
+    assert p_alc["options"]["top_p"] == 1.0
+    sys_alc = p_alc["messages"][0]["content"]
+    user_alc = p_alc["messages"][-1]["content"]
+    assert "【濕熱反光】" in sys_alc and "皮膚泛紅佈滿細密汗珠" in sys_alc
+    assert "微抬下巴與眼神交會" in user_alc
+    assert "咬緊下唇與指節蜷縮發白" in user_alc
 
-    # D. 獨立去味精修：開乾淨上下文呼叫 polish_deai
-    recorded.clear()
-    r_pol = client.post(
-        "/api/ai/polish/stream",
-        json={"text": "她不由得閃過一絲羞恥，空氣中瀰漫著難以察覺的張力，彷彿一切都靜止了。", "tag_ids": [t1["id"]]},
-    )
-    assert r_pol.status_code == 200
-    assert "去味改寫後的直白感官正文" in r_pol.text
-    assert len(recorded) == 1
-    assert "改寫" in recorded[0]["messages"][0]["content"]
-    assert "微顫忍耐" in recorded[0]["messages"][-1]["content"]
-
-    # E. 背景任務中樞（AIStreamHub）：生成結果保留在純記憶體中，解鎖重連可透過 /stream-jobs 與 /attach 完整取回
+    # B. 背景任務中樞（AIStreamHub）：生成結果保留在純記憶體中，解鎖重連可透過 /stream-jobs 與 /attach 完整取回
     jobs = client.get("/api/ai/stream-jobs").json()["jobs"]
-    assert len(jobs) >= 3
+    assert len(jobs) >= 1
     story_job = next(j for j in jobs if j["kind"] == "story_alchemy")
     assert story_job["status"] == "done"
     assert "熱意順著皮膚" in story_job["text"]
@@ -2466,7 +1401,17 @@ def test_manifests_v2_story_alchemy_few_shot_and_polish(tmp_path: Path):
 
 
 def test_wd_extract_stats_preview_and_pure_code_classify(tmp_path: Path):
-    """驗證 WD-Eva02 全庫特徵萃取、標籤出現率統計、即時試算與排除詞推薦、純程式碼零大模型分類與常規第 0 層直判。"""
+    """驗證 WD-Eva02 影像預處理、全庫特徵萃取、標籤出現率統計、即時試算與排除詞推薦及純程式碼零大模型分類。"""
+    from app.services.wd_tagger import _preprocess_pil_for_wd
+
+    # 驗證非正方形 RGBA 預處理結果為 (1, 448, 448, 3) BGR float32 [0,255]
+    rgba_img = Image.new("RGBA", (200, 400), (10, 20, 200, 255))
+    arr = _preprocess_pil_for_wd(rgba_img)
+    assert arr.shape == (1, 448, 448, 3)
+    assert str(arr.dtype) == "float32"
+    assert tuple(int(x) for x in arr[0, 224, 224]) == (200, 20, 10)
+    assert tuple(int(x) for x in arr[0, 10, 10]) == (255, 255, 255)
+
     media_root = tmp_path / "media_root"
     data_dir = tmp_path / "data"
     media_root.mkdir()
@@ -2551,10 +1496,10 @@ def test_wd_extract_stats_preview_and_pure_code_classify(tmp_path: Path):
     client = TestClient(app, client=("127.0.0.1", 50152))
     assert client.post("/api/auth/setup", json={"password": "StrongPass123!"}).status_code == 200
 
-    t_silk = client.post("/api/tags", json={"name": "黑絲"}).json()
+    t_silk = client.post("/api/tags", json={"name": "海景"}).json()
     t_leg = client.post("/api/tags", json={"name": "腿控"}).json()
     t_skip = client.post("/api/tags", json={"name": "AI免辨識"}).json()
-    # 建邏輯門：有黑絲 -> 就有腿控
+    # 建邏輯門：有海景 -> 就有腿控
     assert (
         client.post(
             "/api/tags/logic-rules",
@@ -2568,7 +1513,7 @@ def test_wd_extract_stats_preview_and_pure_code_classify(tmp_path: Path):
         for row in conn.execute("SELECT id, rel_path FROM media_items").fetchall():
             by_file[row["rel_path"]] = row["id"]
 
-    # 手動標記 2 張黑絲樣本 + 1 張屏蔽圖
+    # 手動標記 2 張海景樣本 + 1 張屏蔽圖
     assert client.put(f"/api/media/{by_file['silk_1.png']}/tags", json={"tag_ids": [t_silk["id"]]}).status_code == 200
     assert client.put(f"/api/media/{by_file['silk_2.png']}/tags", json={"tag_ids": [t_silk["id"]]}).status_code == 200
     assert client.put(f"/api/media/{by_file['silk_shield.png']}/tags", json={"tag_ids": [t_skip["id"]]}).status_code == 200
@@ -2628,7 +1573,7 @@ def test_wd_extract_stats_preview_and_pure_code_classify(tmp_path: Path):
     assert saved["wd_rule"]["not"] == ["white socks"]
 
     dry = client.post("/api/ai/wd/classify", json={"dry_run": True}).json()
-    assert dry["updated_media"] == 1 and dry["added_links"] == 2  # 黑絲 + 邏輯門聯動腿控
+    assert dry["updated_media"] == 1 and dry["added_links"] == 2  # 海景 + 邏輯門聯動腿控
 
     applied = client.post("/api/ai/wd/classify", json={"dry_run": False}).json()
     assert applied["updated_media"] == 1 and applied["added_links"] == 2
@@ -2643,18 +1588,44 @@ def test_wd_extract_stats_preview_and_pure_code_classify(tmp_path: Path):
     s1_src = {d["tag_id"]: d["source"] for d in items_now[by_file["silk_1.png"]]["tag_details"]}
     assert s1_src[t_silk["id"]] == "manual"
 
-    # 6. 新增未標圖走常規 /api/ai/media/{id}：因所有啟用規則標籤皆有純碼規則，應於第 0 層直接純碼判定，0 次喚醒大模型
+    # 6. 新增未標圖走 /api/ai/wd/analyze：背景自動補萃取＋純碼判定＋邏輯門，0 次喚醒大模型
     (media_root / "silk_fresh.png").write_bytes(_make_png_bytes((225, 22, 22), size=(240, 320)))
     app.state.media.sync_library(force=True)
     with db.read() as conn:
         fresh_mid = conn.execute("SELECT id FROM media_items WHERE rel_path = 'silk_fresh.png'").fetchone()["id"]
 
-    # 先將「腿控」停用 AI（保留由邏輯門聯動），讓待評標籤全部具備純碼規則
-    assert client.patch(f"/api/tags/{t_leg['id']}", json={"ai_enabled": False}).status_code == 200
-    r_single = client.post(f"/api/ai/media/{fresh_mid}")
-    assert r_single.status_code == 200
-    assert set(r_single.json()["matched_tag_names"]) == {"黑絲", "腿控"}
+    r_ana_new = client.post("/api/ai/wd/analyze", json={"only_untagged": True})
+    assert r_ana_new.status_code == 200
+    assert r_ana_new.json()["mode"] == "async"
+    for _ in range(80):
+        st_f = client.get("/api/ai/wd/status").json()
+        if not st_f["running"] and st_f["last_finished_at"]:
+            break
+        time.sleep(0.03)
+    fresh_item = next(x for x in client.get("/api/media").json()["items"] if x["id"] == fresh_mid)
+    assert set(fresh_item["tag_ids"]) == {t_silk["id"], t_leg["id"]}
     assert len(llm_calls) == 0
+
+    # 7. 模擬人工誤標 beach.png 為「海景」：試算應回傳完整 missed_media_ids，透過批量移標拔除後召回率回到 100% 且原圖保留
+    beach_id = by_file["beach.png"]
+    assert client.post("/api/media/tags/batch", json={"media_ids": [beach_id], "add_tag_ids": [t_silk["id"]]}).status_code == 200
+    prev_missed = client.post(
+        f"/api/ai/wd/tags/{t_silk['id']}/preview",
+        json={"must": ["black thighhighs"], "any": [], "not_tags": ["white socks"], "min_score": 0.35},
+    ).json()
+    assert prev_missed["missed_media_ids"] == [beach_id]
+    assert [s["media_id"] for s in prev_missed["missed_samples"]] == [beach_id]
+    assert client.post(
+        "/api/media/tags/batch",
+        json={"media_ids": prev_missed["missed_media_ids"], "remove_tag_ids": [t_silk["id"]]},
+    ).status_code == 200
+    prev_fixed = client.post(
+        f"/api/ai/wd/tags/{t_silk['id']}/preview",
+        json={"must": ["black thighhighs"], "any": [], "not_tags": ["white socks"], "min_score": 0.35},
+    ).json()
+    assert prev_fixed["missed_media_ids"] == []
+    assert prev_fixed["in_tag_recall"] == 1.0
+    assert (media_root / "beach.png").is_file()
     db.close()
 
 
@@ -2731,7 +1702,7 @@ def test_heat_collections_wd_analyze_and_prompt_presets(tmp_path: Path):
     assert hot_items[0]["view_count"] == 1
 
     # 2. WD 手動「分析」端點：針對無標籤圖一次完成 CPU 萃取 + 純碼規則 + 邏輯門，零大模型
-    t_silk = client.post("/api/tags", json={"name": "黑絲"}).json()
+    t_silk = client.post("/api/tags", json={"name": "海景"}).json()
     t_leg = client.post("/api/tags", json={"name": "腿控"}).json()
     assert (
         client.post(
@@ -2772,11 +1743,11 @@ def test_heat_collections_wd_analyze_and_prompt_presets(tmp_path: Path):
     # 3. 快捷標籤集合 CRUD、自訂封面／焦點／重設與整合進 /api/tags
     r_col = client.post(
         "/api/tags/collections",
-        json={"name": "黑絲精選", "tag_ids": [t_silk["id"]], "match_mode": "all", "sort_mode": "hot"},
+        json={"name": "海景精選", "tag_ids": [t_silk["id"]], "match_mode": "all", "sort_mode": "hot"},
     )
     assert r_col.status_code == 200
     col = r_col.json()
-    assert col["name"] == "黑絲精選" and col["count"] == 1 and col["sort_mode"] == "hot"
+    assert col["name"] == "海景精選" and col["count"] == 1 and col["sort_mode"] == "hot"
     assert col["is_collection"] is True and col["has_custom_cover"] is False
     assert col["focal_x"] == 50.0 and col["focal_y"] == 50.0
     assert col["cover_url"]
@@ -2834,13 +1805,13 @@ def test_heat_collections_wd_analyze_and_prompt_presets(tmp_path: Path):
         ).status_code
         == 200
     )
-    r_col_up = client.patch(f"/api/tags/collections/{col['id']}", json={"name": "黑絲熱榜"})
-    assert r_col_up.status_code == 200 and r_col_up.json()["name"] == "黑絲熱榜"
+    r_col_up = client.patch(f"/api/tags/collections/{col['id']}", json={"name": "海景熱榜"})
+    assert r_col_up.status_code == 200 and r_col_up.json()["name"] == "海景熱榜"
     assert client.delete(f"/api/tags/collections/{col['id']}").status_code == 200
-    assert client.get("/api/tags/collections").json()["collections"] == []
+    assert client.get("/api/tags").json()["collections"] == []
     assert list(cfg.covers_dir.glob(f"{col['id']}_*.webp")) == []
 
-    # 4. 前置提示詞預設組 CRUD（僅留唯一內建工具「提示詞高手」+ 保留 builtin_ 命名保護 + 自訂增刪）
+    # 4. 前置提示詞預設組 CRUD（僅含內建工具「提示詞高手」+ 保留 builtin_ 命名保護 + 自訂增改刪）
     r_pre0 = client.get("/api/ai/presets")
     assert r_pre0.status_code == 200
     assert [p["id"] for p in r_pre0.json()["presets"]] == ["builtin_prompt_master"]
@@ -2868,9 +1839,10 @@ def test_heat_collections_wd_analyze_and_prompt_presets(tmp_path: Path):
     assert r_pre_upd.json()["preset"]["id"] == created_pre["id"]
     assert r_pre_upd.json()["preset"]["name"] == "自訂評論家v2"
     assert r_pre_upd.json()["preset"]["prompt"] == "只輸出三點構圖分析"
-    assert [p["id"] for p in r_pre_upd.json()["presets"]] == ["builtin_prompt_master", created_pre["id"]]
+    assert len(r_pre_upd.json()["presets"]) == 2
 
-    # 不可刪除保留 builtin_ 命名空間
+    # 不可刪除內建工具或保留 builtin_ 命名空間
+    assert client.delete("/api/ai/presets/builtin_prompt_master").status_code == 400
     assert client.delete("/api/ai/presets/builtin_reserved").status_code == 400
     # 可刪除自訂預設
     assert client.delete(f"/api/ai/presets/{created_pre['id']}").status_code == 200

@@ -1,6 +1,7 @@
 // 集中式前端狀態與輕量事件匯流排
 
 import { UNTAGGED_ID } from '../api.js';
+import { lookupWdZh } from '../features/wd_stats/wd_i18n.js';
 import { consumeShareTargetUrl } from './dom.js';
 
 export const state = {
@@ -9,8 +10,6 @@ export const state = {
     is_local: false,
     device_paired: false,
     authenticated: false,
-    has_passkey: false,
-    can_use_passkey: false,
     idle_lock_seconds: 300,
     tailscale_origin: '',
     thumb_preview_mode: 'blur',
@@ -21,8 +20,6 @@ export const state = {
   untagged: null,
   totalCount: 0,
   aiPendingReviewCount: 0,
-  unreviewedCount: 0,
-  untaggedAiSkippedCount: 0,
   logicRulesCount: 0,
   tags: [],
   collections: [],
@@ -30,6 +27,7 @@ export const state = {
   query: {
     untagged: false,
     tagIds: [],
+    wdTags: [],
     match: 'all',
     aiFilter: 'all',
     excludeTags: [],
@@ -53,8 +51,6 @@ export const state = {
   dismissedClipUrls: new Set(),
   thumbPreviewMode: 'blur', // 'blur' | 'clear'
   thumbBlurLevel: 'medium', // 'light' | 'medium' | 'strong'
-  // 純記憶體單張文字擴寫快取（鎖定即歸零）
-  expandCache: new Map(),
 };
 
 // ── 輕量 EventBus ──
@@ -99,16 +95,6 @@ export function findTagById(id) {
   return state.tags.find((t) => t.id === id) || null;
 }
 
-export function getTagNames(tagIds) {
-  if (!Array.isArray(tagIds) || tagIds.length === 0) return [];
-  const names = [];
-  for (const id of tagIds) {
-    const t = findTagById(id);
-    if (t) names.push(t.name);
-  }
-  return names;
-}
-
 export function getTagDetailsWithNames(item) {
   const details = Array.isArray(item?.tag_details) && item.tag_details.length > 0
     ? item.tag_details
@@ -131,6 +117,7 @@ export function getTagDetailsWithNames(item) {
 
 export function getSingleContextTag() {
   if (state.query.untagged) return getUntaggedFallback();
+  if ((state.query.wdTags || []).length > 0) return null;
   if (state.query.tagIds.length === 1) return findTagById(state.query.tagIds[0]);
   return null;
 }
@@ -145,14 +132,17 @@ export function getDefaultAddTagIds() {
 export function getGalleryTitle() {
   if (state.activeCollectionName) return state.activeCollectionName;
   if (state.query.untagged) return '無標籤';
-  if (state.query.tagIds.length === 0) {
+  const wdList = Array.isArray(state.query.wdTags) ? state.query.wdTags : [];
+  if (state.query.tagIds.length === 0 && wdList.length === 0) {
     if (state.query.aiFilter === 'ai_pending') return 'AI 待審核';
     if (state.query.aiFilter === 'unreviewed') return '尚未整理';
     return '全部圖影';
   }
-  const names = state.query.tagIds.map((id) => findTagById(id)?.name).filter(Boolean);
+  const tagNames = state.query.tagIds.map((id) => findTagById(id)?.name).filter(Boolean);
+  const wdNames = wdList.map((w) => lookupWdZh(w) || w);
+  const names = [...tagNames, ...wdNames];
   if (names.length === 0) return '篩選結果';
-  if (names.length === 1) return names[0];
+  if (names.length === 1) return wdList.length === 1 && tagNames.length === 0 ? `WD · ${names[0]}` : names[0];
   const sep = state.query.match === 'any' ? ' / ' : ' + ';
   if (names.length <= 2) return names.join(sep);
   return `${names[0]}${sep}${names[1]} +${names.length - 2}`;
@@ -162,8 +152,6 @@ export function applyTagsPayload(data) {
   state.untagged = data.untagged || getUntaggedFallback();
   state.totalCount = Number(data.total_count) || 0;
   state.aiPendingReviewCount = Number(data.ai_pending_review_count) || 0;
-  state.unreviewedCount = Number(data.unreviewed_count) || 0;
-  state.untaggedAiSkippedCount = Number(data.untagged_ai_skipped_count) || 0;
   state.logicRulesCount = Number(data.logic_rules_count) || 0;
   state.tags = data.tags || [];
   if (Array.isArray(data.collections)) state.collections = data.collections;

@@ -35,6 +35,7 @@ export const ICONS = {
   logicGate: `<svg viewBox="0 0 24 24"><path d="M2 8h4M2 16h4M18 12h4"/><path d="M6 5h5a7 7 0 0 1 0 14H6V5z"/></svg>`,
   swap: `<svg viewBox="0 0 24 24"><path d="M7 10 3 14l4 4"/><path d="M21 14H3"/><path d="M17 14l4-4-4-4"/><path d="M3 10h18"/></svg>`,
   warn: `<svg viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+  newChat: `<svg viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14l4-4h10a2 2 0 0 0 2-2v-3"/><line x1="18" y1="3" x2="18" y2="9"/><line x1="15" y1="6" x2="21" y2="6"/></svg>`,
   chat: `<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
   bolt: `<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
   eyeOff: `<svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`,

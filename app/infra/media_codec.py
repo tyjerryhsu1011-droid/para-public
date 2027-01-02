@@ -34,11 +34,11 @@ VLM_CLASSIFY_MAX_SIDE = 672  # 28 的倍數，對齊常見 ViT 視覺 patch 並�
 VLM_DETAIL_MAX_SIDE = 896
 COLLAGE_MAX_SIDE = 896
 
-# 預覽圖「先霧化再降解析」三檔參數：(目標寬, 霧化半徑, WebP quality, WebP method)
+# 預覽圖「降解析＋雙重高斯霧化」三檔參數：(目標寬, 霧化半徑, WebP quality, WebP method)
 BLUR_PRESETS: dict[str, tuple[int, float, int, int]] = {
-    "light": (220, 1.4, 58, 1),
-    "medium": (180, 2.2, 55, 1),
-    "strong": (160, 3.0, 50, 0),
+    "light": (150, 4.5, 58, 1),
+    "medium": (112, 7.0, 54, 1),
+    "strong": (80, 10.0, 50, 0),
 }
 
 
@@ -146,7 +146,7 @@ def save_pil_webp_atomic(img: Image.Image, dest_path: Path, max_width: int, qual
 
 
 def render_blur_preview_webp(src_path: Path, level: str = "medium") -> bytes | None:
-    """純記憶體衍生「先霧化再降解析」極輕量 WebP（~3-5KB），零 SSD 額外寫入。"""
+    """純記憶體衍生強霧化 WebP（僅留模糊輪廓與色塊），零 SSD 額外寫入。"""
     target_w, radius, quality, method = BLUR_PRESETS.get(level, BLUR_PRESETS["medium"])
     try:
         with Image.open(src_path) as raw:
@@ -154,17 +154,13 @@ def render_blur_preview_webp(src_path: Path, level: str = "medium") -> bytes | N
             w, h = im.size
             if w <= 0 or h <= 0:
                 return None
-            # 先於約 2x 目標寬度輕量去高頻再降解析，保留構圖色調且徹底壓平細碎雜訊
-            mid_w = min(w, target_w * 2)
+            # 先壓小再套高斯模糊，速度更快且能徹底抹除五官、文字與細部線條
+            mid_w = min(w, target_w)
             if w > mid_w:
                 mid_h = max(1, round(h * (mid_w / float(w))))
                 im = im.resize((mid_w, mid_h), Image.Resampling.BILINEAR)
-            if im.width > target_w:
-                im = im.filter(ImageFilter.BoxBlur(radius * 1.15))
-                new_h = max(1, round(im.height * (target_w / float(im.width))))
-                im = im.resize((target_w, new_h), Image.Resampling.BILINEAR)
-            else:
-                im = im.filter(ImageFilter.BoxBlur(radius))
+            im = im.filter(ImageFilter.GaussianBlur(radius))
+            im = im.filter(ImageFilter.GaussianBlur(radius * 0.7))
             buf = io.BytesIO()
             im.save(buf, format="WEBP", quality=quality, method=method)
             return buf.getvalue()
@@ -215,7 +211,7 @@ def grab_video_frame_pil(
     ts: float,
     max_width: int = 448,
 ) -> tuple[Image.Image | None, int | None, int | None, float | None]:
-    """透過 stdout pipe 直接讀入記憶體，完全不落地寫出暫存圖檔，保護 SSD 與 NSFW 隱私。"""
+    """透過 stdout pipe 直接讀入記憶體，完全不落地寫出暫存圖檔，保護 SSD 與隱私。"""
     cmd = [
         ffmpeg,
         "-hide_banner",

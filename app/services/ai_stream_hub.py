@@ -101,17 +101,16 @@ class AIStreamHub:
                         elif etype == "delta":
                             job.status_text = ""
                             job.text += str(ev.get("text") or "")
+                        elif etype == "thought":
+                            job.thought = str(ev.get("text") or "")
+                        elif etype == "state":
+                            if isinstance(ev.get("state"), dict):
+                                job.engine_state = dict(ev["state"])
                         elif etype == "replace":
                             job.status_text = ""
                             job.text = str(ev.get("text") or "")
                             if ev.get("notice"):
                                 job.notice = str(ev["notice"])
-                        elif etype == "thought":
-                            job.thought = str(ev.get("text") or "")
-                        elif etype == "state":
-                            st = ev.get("state")
-                            if isinstance(st, dict):
-                                job.engine_state = st
                         elif etype == "error":
                             job.status = "error"
                             job.error = str(ev.get("detail") or "AI 執行失敗")
@@ -221,8 +220,8 @@ class AIStreamHub:
             if include_snapshot:
                 if job.thought:
                     initial_events.append({"type": "thought", "text": job.thought})
-                if job.engine_state is not None:
-                    initial_events.append({"type": "state", "state": job.engine_state})
+                if isinstance(job.engine_state, dict):
+                    initial_events.append({"type": "state", "state": dict(job.engine_state), "changes": {}, "ended": False})
                 if job.text:
                     initial_events.append({"type": "replace", "text": job.text, **({"notice": job.notice} if job.notice else {})})
                 if job.status == "running" and job.status_text:

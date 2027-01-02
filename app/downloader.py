@@ -313,6 +313,7 @@ class DownloadManager:
         except Exception:
             d["saved_media_ids"] = []
         d["target_label"] = "、".join(d["target_tag_names"]) if d["target_tag_names"] else "無標籤"
+        d["skipped_duplicates"] = int(d.get("skipped_duplicates") or 0)
         return d
 
     def query_jobs(
@@ -385,7 +386,7 @@ class DownloadManager:
                 """
                 UPDATE download_jobs
                 SET status = 'queued', error = NULL, engine = NULL,
-                    saved_count = 0, saved_media_ids = '[]', finished_at = NULL,
+                    saved_count = 0, skipped_duplicates = 0, saved_media_ids = '[]', finished_at = NULL,
                     target_category_name = ?, target_tag_ids = ?, target_tag_names = ?
                 WHERE id = ?
                 """,
@@ -707,20 +708,62 @@ class DownloadManager:
 
             saved_count = 0
             saved_rel_paths: list[str] = []
+            saved_hashes_by_rel: dict[str, str] = {}
+            dup_existing_ids: list[str] = []
+            skipped_duplicates = 0
+            dedup_on = bool(self.config.get("download_dedup_enabled", True))
             if media_files:
-                def _move_all() -> list[str]:
+                def _move_all() -> tuple[list[str], dict[str, str], list[str], int]:
                     rels: list[str] = []
+                    hashes_by_rel: dict[str, str] = {}
+                    dup_ids: list[str] = []
+                    skipped = 0
+                    # 同批次下載內若圖集夾帶相同檔案，亦同步去重不重複落盤
+                    batch_hashes: dict[tuple[int, str], str] = {}
                     for src_file in media_files:
+                        src_hash = ""
+                        if dedup_on:
+                            dup_id, src_hash = self.media.find_exact_duplicate_for_path(src_file)
+                            if dup_id:
+                                src_file.unlink(missing_ok=True)
+                                if dup_id not in dup_ids:
+                                    dup_ids.append(dup_id)
+                                skipped += 1
+                                continue
+                            try:
+                                fsize = int(src_file.stat().st_size)
+                            except OSError:
+                                fsize = 0
+                            if fsize > 0 and len(media_files) > 1:
+                                if not src_hash:
+                                    from app.services.media_dedup import compute_file_sha256
+
+                                    src_hash = compute_file_sha256(src_file)
+                                if (fsize, src_hash) in batch_hashes:
+                                    src_file.unlink(missing_ok=True)
+                                    skipped += 1
+                                    continue
+                                batch_hashes[(fsize, src_hash)] = src_file.name
+
                         dest = unique_dest_path(media_root, sanitize_filename(src_file.name))
                         shutil.move(str(src_file), str(dest))
-                        rels.append(dest.resolve().relative_to(media_root).as_posix())
-                    return rels
+                        rel = dest.resolve().relative_to(media_root).as_posix()
+                        rels.append(rel)
+                        if src_hash:
+                            hashes_by_rel[rel] = src_hash
+                    return rels, hashes_by_rel, dup_ids, skipped
 
-                saved_rel_paths = await asyncio.to_thread(_move_all)
+                saved_rel_paths, saved_hashes_by_rel, dup_existing_ids, skipped_duplicates = await asyncio.to_thread(
+                    _move_all
+                )
                 saved_count = len(saved_rel_paths)
 
-            if saved_count > 0:
-                saved_ids = await asyncio.to_thread(self.media.ingest_single_files, saved_rel_paths)
+            if saved_count > 0 or skipped_duplicates > 0:
+                saved_ids = (
+                    await asyncio.to_thread(self.media.ingest_single_files, saved_rel_paths)
+                    if saved_rel_paths
+                    else []
+                )
                 latest_tag_ids: list[str] = []
                 with self.db.session() as conn:
                     latest = conn.execute(
@@ -739,22 +782,31 @@ class DownloadManager:
                             tuple(saved_rel_paths),
                         ).fetchall()
                         saved_ids = [r["id"] for r in id_rows]
+                    if saved_hashes_by_rel:
+                        for rel, digest in saved_hashes_by_rel.items():
+                            conn.execute(
+                                "UPDATE media_items SET content_hash = ? WHERE rel_path = ?",
+                                (digest, rel),
+                            )
                     if saved_ids:
                         ph_ids = ",".join("?" for _ in saved_ids)
                         conn.execute(
                             f"UPDATE media_items SET source_url = ? WHERE id IN ({ph_ids})",
                             (clean_url, *saved_ids),
                         )
+                    linked_ids = list(dict.fromkeys([*saved_ids, *dup_existing_ids]))
                     conn.execute(
                         """
                         UPDATE download_jobs
-                        SET status = 'done', engine = ?, saved_count = ?, saved_media_ids = ?, error = NULL, finished_at = ?
+                        SET status = 'done', engine = ?, saved_count = ?, skipped_duplicates = ?,
+                            saved_media_ids = ?, error = NULL, finished_at = ?
                         WHERE id = ?
                         """,
-                        (engine, saved_count, json.dumps(saved_ids), time.time(), job_id),
+                        (engine, saved_count, skipped_duplicates, json.dumps(linked_ids), time.time(), job_id),
                     )
-                if saved_ids and latest_tag_ids:
-                    await asyncio.to_thread(self.media.batch_update_tags, saved_ids, latest_tag_ids, [])
+                tag_target_ids = list(dict.fromkeys([*saved_ids, *dup_existing_ids]))
+                if tag_target_ids and latest_tag_ids:
+                    await asyncio.to_thread(self.media.batch_update_tags, tag_target_ids, latest_tag_ids, [])
                 if saved_ids and self._on_media_saved is not None:
                     try:
                         self._on_media_saved(saved_ids, latest_tag_ids)

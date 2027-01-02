@@ -24,7 +24,7 @@ def normalize_wd_rule(raw: dict[str, Any] | None) -> dict[str, Any]:
     any_tags = _clean_list(src.get("any"), must_set)
     not_tags = _clean_list(src.get("not"), must_set | set(any_tags))
     try:
-        min_score = round(max(0.20, min(0.85, float(src.get("min_score", 0.35)))), 2)
+        min_score = round(max(0.05, min(0.85, float(src.get("min_score", 0.35)))), 2)
     except Exception:
         min_score = 0.35
     enabled = bool(src.get("enabled", True))

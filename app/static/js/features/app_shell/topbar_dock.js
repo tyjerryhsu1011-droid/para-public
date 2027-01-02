@@ -123,29 +123,28 @@ export function createTopbarDock({
     const { gen, studio, anyStreaming } = info;
     applyDotToButton(dom.topbar?.querySelector('#tb-ai-chat-btn'), anyStreaming || Boolean(gen?.hasContent), anyStreaming);
     applyDotToButton(dom.bottomBar?.querySelector('#bb-ai-chat-btn'), anyStreaming || Boolean(gen?.hasContent), anyStreaming);
-    applyDotToButton(
-      dom.topbar?.querySelector('#tb-tag-studio-btn'),
-      Boolean(studio?.streaming || studio?.hasContent),
-      Boolean(studio?.streaming),
-    );
+    const studioDot = Boolean(studio?.streaming || studio?.hasContent);
+    applyDotToButton(dom.bottomBar?.querySelector('#bb-tag-studio-btn'), studioDot, Boolean(studio?.streaming));
   }
 
   function updateAppRootClasses() {
     dom.appRoot.classList.toggle('view-home', state.view === 'home');
     dom.appRoot.classList.toggle('view-gallery', state.view === 'gallery');
     dom.appRoot.classList.toggle('is-select-mode', state.view === 'gallery' && state.selectMode);
+    dom.appRoot.classList.toggle('is-preview-blur', state.thumbPreviewMode !== 'clear');
   }
 
   function renderTopbar(countOverride = null) {
     updateAppRootClasses();
     const isBlur = state.thumbPreviewMode !== 'clear';
     const blurBtnHtml = `
-      <button type="button" class="topbar-pill-btn is-icon-only ${isBlur ? 'is-blur-on' : ''}" id="tb-blur-toggle" aria-label="${isBlur ? '切換清晰縮圖' : '切換霧化預覽'}" title="${isBlur ? '霧化' : '清晰'}">
+      <button type="button" class="topbar-icon-btn ${isBlur ? 'is-active' : ''}" id="tb-blur-toggle" aria-label="${isBlur ? '切換清晰縮圖' : '切換霧化預覽'}" title="${isBlur ? '霧化中（點擊切換清晰）' : '清晰（點擊切換霧化）'}">
         ${isBlur ? ICONS.eyeOff : ICONS.eye}
       </button>
     `;
 
     if (state.view === 'home') {
+      const badgeHtml = getDownloadBadgeHtml();
       dom.topbar.innerHTML = `
         <div class="topbar-left">
           <div class="brand-mark">
@@ -156,21 +155,20 @@ export function createTopbarDock({
         </div>
         <div class="topbar-right">
           ${blurBtnHtml}
-          <button type="button" class="topbar-pill-btn" id="tb-tag-studio-btn" title="標籤管理中心">
-            ${ICONS.tag}
-            <span>標籤</span>
+          <button type="button" class="topbar-icon-btn" id="tb-downloads-btn" aria-label="下載紀錄" title="下載">
+            ${ICONS.download}
+            <span data-dl-badge-slot>${badgeHtml}</span>
           </button>
-          <button type="button" class="topbar-pill-btn" id="tb-ai-center-btn" title="AI 中心">
+          <button type="button" class="topbar-icon-btn" id="tb-ai-center-btn" aria-label="AI 中心" title="AI 中心">
             ${ICONS.ai}
-            <span>AI</span>
           </button>
-          <button type="button" class="topbar-pill-btn is-icon-only" id="tb-add-btn" aria-label="新增" title="新增">
+          <button type="button" class="topbar-icon-btn" id="tb-add-btn" aria-label="新增" title="新增">
             ${ICONS.plus}
           </button>
         </div>
       `;
       dom.topbar.querySelector('#tb-blur-toggle')?.addEventListener('click', togglePreviewBlurMode);
-      dom.topbar.querySelector('#tb-tag-studio-btn')?.addEventListener('click', () => onOpenStudio?.());
+      dom.topbar.querySelector('#tb-downloads-btn')?.addEventListener('click', () => onOpenDownloads?.());
       dom.topbar.querySelector('#tb-ai-center-btn')?.addEventListener('click', () => onOpenAiCenter?.());
       dom.topbar.querySelector('#tb-add-btn')?.addEventListener('click', () => onOpenAdd?.({ initialTab: 'url' }));
       syncTopbarAiBadge();
@@ -188,14 +186,12 @@ export function createTopbarDock({
       <div class="topbar-right">
         ${blurBtnHtml}
         ${state.items.length > 0 ? `
-          <button type="button" class="topbar-pill-btn is-triage" id="tb-triage-btn" title="極速整理">
+          <button type="button" class="topbar-icon-btn is-accent" id="tb-triage-btn" aria-label="極速整理" title="極速整理">
             ${ICONS.bolt}
-            <span>整理</span>
           </button>
         ` : ''}
-        <button type="button" class="topbar-ai-btn" id="tb-ai-chat-btn" aria-label="AI 創作" title="AI 創作">
+        <button type="button" class="topbar-icon-btn" id="tb-ai-chat-btn" aria-label="AI 創作" title="AI 創作">
           ${ICONS.flask}
-          <span>AI</span>
         </button>
       </div>
     `;
@@ -212,31 +208,26 @@ export function createTopbarDock({
       dom.bottomBar.innerHTML = `
         <div class="bottom-bar-inner">
           <div class="dock-row">
-            <button type="button" class="dock-btn" id="bb-search" aria-label="搜尋篩選">
+            <button type="button" class="dock-btn" id="bb-search" aria-label="搜尋篩選" title="篩選">
               <span class="dock-btn-icon">${ICONS.search}</span>
-              <span class="dock-btn-label">篩選</span>
             </button>
-            <button type="button" class="dock-btn" id="bb-downloads" aria-label="下載">
-              <span class="dock-btn-icon">${ICONS.download}</span>
-              <span data-dl-badge-slot>${badgeHtml}</span>
-              <span class="dock-btn-label">下載</span>
+            <button type="button" class="dock-btn" id="bb-tag-studio-btn" aria-label="標籤管理中心" title="標籤管理">
+              <span class="dock-btn-icon">${ICONS.tag}</span>
             </button>
-            <button type="button" class="dock-primary-btn" id="bb-ai-chat-btn" aria-label="AI 創作">
-              ${ICONS.flask}<span>AI</span>
+            <button type="button" class="dock-btn is-accent" id="bb-ai-chat-btn" aria-label="AI 創作" title="AI 對話">
+              <span class="dock-btn-icon">${ICONS.flask}</span>
             </button>
-            <button type="button" class="dock-btn" id="bb-settings" aria-label="設定">
+            <button type="button" class="dock-btn" id="bb-settings" aria-label="設定" title="設定">
               <span class="dock-btn-icon">${ICONS.settings}</span>
-              <span class="dock-btn-label">設定</span>
             </button>
-            <button type="button" class="dock-btn" id="bb-lock" aria-label="上鎖">
+            <button type="button" class="dock-btn" id="bb-lock" aria-label="上鎖" title="上鎖">
               <span class="dock-btn-icon">${ICONS.lock}</span>
-              <span class="dock-btn-label">上鎖</span>
             </button>
           </div>
         </div>
       `;
       dom.bottomBar.querySelector('#bb-search').addEventListener('click', () => onOpenSearch?.());
-      dom.bottomBar.querySelector('#bb-downloads').addEventListener('click', () => onOpenDownloads?.());
+      dom.bottomBar.querySelector('#bb-tag-studio-btn').addEventListener('click', () => onOpenStudio?.());
       dom.bottomBar.querySelector('#bb-ai-chat-btn').addEventListener('click', () => onOpenAiChat?.());
       dom.bottomBar.querySelector('#bb-settings').addEventListener('click', () => onOpenSettings?.());
       dom.bottomBar.querySelector('#bb-lock').addEventListener('click', () => onLock?.());
@@ -304,51 +295,50 @@ export function createTopbarDock({
     updateAppRootClasses();
 
     const isUntaggedView = Boolean(state.query.untagged);
-    const isAllMediaView = !isUntaggedView && state.query.tagIds.length === 0;
+    const wdTagCount = (state.query.wdTags || []).length;
+    const isAllMediaView = !isUntaggedView && state.query.tagIds.length === 0 && wdTagCount === 0;
     const hasActiveFilter = (
       (!isUntaggedView && state.query.tagIds.length >= 2)
+      || wdTagCount > 0
       || state.sort !== 'newest'
       || state.typeFilter !== 'all'
       || (state.query.aiFilter && state.query.aiFilter !== 'all')
     );
 
-    // 中央拇指主鈕：無標籤 =「分析」；全部圖影 =「多選」；單標籤／集合 =「＋新增」
+    // 中央拇指純圖示：無標籤 = 分析；全部圖影 = 多選；單標籤／集合 = 新增
     let centerBtnHtml = '';
     let fourthBtnHtml = '';
     if (isUntaggedView) {
       centerBtnHtml = `
-        <button type="button" class="dock-primary-btn" id="bb-analyze-untagged-btn" aria-label="分析無標籤圖片">
-          ${ICONS.bolt}<span>分析</span>
+        <button type="button" class="dock-btn is-accent" id="bb-analyze-untagged-btn" aria-label="分析無標籤圖片" title="分析無標籤">
+          <span class="dock-btn-icon">${ICONS.bolt}</span>
         </button>
       `;
       fourthBtnHtml = `
-        <button type="button" class="dock-btn" id="bb-select-btn" aria-label="多選">
+        <button type="button" class="dock-btn" id="bb-select-btn" aria-label="多選" title="多選">
           <span class="dock-btn-icon">${ICONS.checkSquare}</span>
-          <span class="dock-btn-label">多選</span>
         </button>
       `;
     } else if (isAllMediaView) {
       centerBtnHtml = `
-        <button type="button" class="dock-primary-btn" id="bb-dock-select" aria-label="多選">
-          ${ICONS.checkSquare}<span>多選</span>
+        <button type="button" class="dock-btn is-accent" id="bb-dock-select" aria-label="多選" title="多選">
+          <span class="dock-btn-icon">${ICONS.checkSquare}</span>
         </button>
       `;
       fourthBtnHtml = `
-        <button type="button" class="dock-btn" id="bb-add-here" aria-label="新增">
+        <button type="button" class="dock-btn" id="bb-add-here" aria-label="新增" title="新增">
           <span class="dock-btn-icon">${ICONS.plus}</span>
-          <span class="dock-btn-label">新增</span>
         </button>
       `;
     } else {
       centerBtnHtml = `
-        <button type="button" class="dock-primary-btn" id="bb-add-here" aria-label="新增">
-          ${ICONS.plus}<span>新增</span>
+        <button type="button" class="dock-btn is-accent" id="bb-add-here" aria-label="新增" title="新增">
+          <span class="dock-btn-icon">${ICONS.plus}</span>
         </button>
       `;
       fourthBtnHtml = `
-        <button type="button" class="dock-btn" id="bb-select-btn" aria-label="多選">
+        <button type="button" class="dock-btn" id="bb-select-btn" aria-label="多選" title="多選">
           <span class="dock-btn-icon">${ICONS.checkSquare}</span>
-          <span class="dock-btn-label">多選</span>
         </button>
       `;
     }
@@ -356,21 +346,18 @@ export function createTopbarDock({
     dom.bottomBar.innerHTML = `
       <div class="bottom-bar-inner">
         <div class="dock-row">
-          <button type="button" class="dock-btn" id="bb-back" aria-label="返回">
+          <button type="button" class="dock-btn" id="bb-back" aria-label="返回" title="返回">
             <span class="dock-btn-icon">${ICONS.back}</span>
-            <span class="dock-btn-label">返回</span>
           </button>
-          <button type="button" class="dock-btn ${hasActiveFilter ? 'has-active-filter' : ''}" id="bb-filter" aria-label="篩選">
+          <button type="button" class="dock-btn ${hasActiveFilter ? 'has-active-filter' : ''}" id="bb-filter" aria-label="篩選" title="篩選">
             <span class="dock-btn-icon">${ICONS.filter}</span>
             ${hasActiveFilter ? '<span class="dock-filter-dot" aria-hidden="true"></span>' : ''}
-            <span class="dock-btn-label">篩選</span>
           </button>
           ${centerBtnHtml}
           ${fourthBtnHtml}
-          <button type="button" class="dock-btn" id="bb-downloads" aria-label="下載">
+          <button type="button" class="dock-btn" id="bb-downloads" aria-label="下載" title="下載">
             <span class="dock-btn-icon">${ICONS.download}</span>
             <span data-dl-badge-slot>${badgeHtml}</span>
-            <span class="dock-btn-label">下載</span>
           </button>
         </div>
       </div>

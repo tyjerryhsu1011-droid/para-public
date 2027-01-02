@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import random
 import time
 from pathlib import Path
@@ -15,6 +16,7 @@ from app.services.media_tag_ops import (
     load_tag_details_map,
 )
 from app.services.media_tags import MediaTagService
+from app.services.wd_rules_core import extract_tag_scores_map
 
 __all__ = [
     "MediaQueryService",
@@ -129,6 +131,8 @@ class MediaQueryService:
         media_type: str = "all",
         ai_filter: str = "all",
         exclude_tag_ids: list[str] | None = None,
+        wd_tags: list[str] | None = None,
+        wd_min_score: float | None = None,
         seed: int | None = None,
         force_sync: bool = False,
     ) -> dict[str, Any]:
@@ -139,6 +143,18 @@ class MediaQueryService:
         )
         clean_exclude = list(
             dict.fromkeys(t.strip() for t in (exclude_tag_ids or []) if t.strip() and t.strip() != UNTAGGED_ID)
+        )
+        clean_wd_tags = list(
+            dict.fromkeys(str(t or "").strip().casefold() for t in (wd_tags or []) if str(t or "").strip())
+        )[:24]
+        try:
+            default_wd_sc = float(self.config.get("ai_wd_threshold", 0.35))
+        except Exception:
+            default_wd_sc = 0.35
+        wd_threshold = (
+            max(0.05, min(0.95, float(wd_min_score)))
+            if wd_min_score is not None
+            else max(0.05, min(0.95, default_wd_sc))
         )
         match_mode = "any" if match == "any" else "all"
         ai_f = (ai_filter or "all").strip().lower()
@@ -210,6 +226,9 @@ class MediaQueryService:
             elif ai_f == "ai_skipped":
                 sql += " AND m.ai_last_status = 'no_match'"
 
+            if clean_wd_tags:
+                sql += " AND m.wd_tags_json IS NOT NULL"
+
             if sort == "oldest":
                 sql += " ORDER BY m.mtime ASC, m.id ASC"
             elif sort == "hot":
@@ -223,6 +242,24 @@ class MediaQueryService:
                 sql += " ORDER BY m.mtime DESC, m.id ASC"
 
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+            if clean_wd_tags and rows:
+                filtered_rows: list[dict[str, Any]] = []
+                for row in rows:
+                    raw_wd = row.get("wd_tags_json")
+                    if not raw_wd:
+                        continue
+                    try:
+                        wd_obj = json.loads(raw_wd)
+                    except Exception:
+                        continue
+                    scores = extract_tag_scores_map(wd_obj)
+                    if match_mode == "any":
+                        ok = any(scores.get(t, 0.0) >= wd_threshold for t in clean_wd_tags)
+                    else:
+                        ok = all(scores.get(t, 0.0) >= wd_threshold for t in clean_wd_tags)
+                    if ok:
+                        filtered_rows.append(row)
+                rows = filtered_rows
             details_by_media = load_tag_details_map(conn, [r["id"] for r in rows]) if rows else {}
 
         media_root = self.config.media_root
@@ -276,6 +313,7 @@ class MediaQueryService:
 
         return {
             "selected_tags": selected_tags,
+            "wd_tags": clean_wd_tags,
             "untagged": untagged,
             "match": match_mode,
             "items": items,

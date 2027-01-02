@@ -1,16 +1,18 @@
-// WD-Eva02 特徵統計與純程式碼規則面板（可嵌入 Tag Studio 分頁或獨立視窗共用）
+// WD-Eva02 / Camie 特徵統計與純程式碼規則面板（嵌入 Tag Studio 分頁）
 
 import { api, escapeHtml } from '../api.js';
-import { dom } from '../core/dom.js';
-import { confirmDanger, openModal, openSubmodal } from '../core/modal_manager.js';
-import { applyTagsPayload, events, findTagById, state, upsertTagInState } from '../core/store.js';
-import { icon, ICONS } from '../ui/icons.js';
+import { confirmDanger } from '../core/modal_manager.js';
+import { applyTagsPayload, events, findTagById, upsertTagInState } from '../core/store.js';
+import { ICONS } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
 import { createWdInspector } from './wd_stats/wd_inspector.js';
+import { ensureWdDictLoaded, isWdDictLoaded, isWdZhEnabled, setWdZhEnabled } from './wd_stats/wd_i18n.js';
 import {
   cloneRule,
+  formatFeatTitle,
   formatWdRuleCompact,
   isRuleActive,
+  renderFeatLabel,
   renderWdFeatureList,
   renderWdPreviewBox,
   renderWdRuleCard,
@@ -45,10 +47,60 @@ export function mountWdTagPanel({
   let searchQuery = '';
   let sortMode = 'diff'; // 'diff' | 'in_rate' | 'selected'
   let onlySelected = false;
+  const NOISE_PRESETS = [
+    { key: 'hide_characters', label: '隱藏角色名' },
+    { key: 'hide_ratings', label: '隱藏分級' },
+    { key: 'hide_censor', label: '隱藏馬賽克' },
+    { key: 'hide_background', label: '隱藏背景' },
+    { key: 'hide_hair', label: '隱藏髮色' },
+    { key: 'hide_eyes', label: '隱藏瞳色' },
+    { key: 'hide_people', label: '隱藏人數' },
+  ];
+  const makeDefaultNoiseFilter = () => ({
+    ...Object.fromEntries(NOISE_PRESETS.map((p) => [p.key, false])),
+    ignored_tags: [],
+  });
+  let noiseOpen = false;
+  let noiseFilter = (status?.noise_filter && typeof status.noise_filter === 'object')
+    ? { ...makeDefaultNoiseFilter(), ...status.noise_filter, ignored_tags: [...(status.noise_filter.ignored_tags || [])] }
+    : makeDefaultNoiseFilter();
   let unmounted = false;
   let previewDebounce = null;
+  let localPollTimer = null;
   let statsSeq = 0;
   let previewSeq = 0;
+
+  function stopLocalPoll() {
+    if (localPollTimer) {
+      clearInterval(localPollTimer);
+      localPollTimer = null;
+    }
+  }
+
+  function startLocalPoll() {
+    if (localPollTimer || unmounted) return;
+    localPollTimer = setInterval(async () => {
+      if (unmounted) {
+        stopLocalPoll();
+        return;
+      }
+      try {
+        const next = await api.getWdStatus();
+        if (unmounted) {
+          stopLocalPoll();
+          return;
+        }
+        curStatus = next;
+        onStatusChanged?.(curStatus);
+        renderRuleCard();
+        if (!next.running) {
+          stopLocalPoll();
+          if (next.last_summary) toast(next.last_summary, Boolean(next.last_error));
+          await Promise.all([loadStats(), runPreview()]);
+        }
+      } catch { /* 略過單次輪詢失敗 */ }
+    }, 1200);
+  }
 
   function getTag() {
     return findTagById(tagId) || tag;
@@ -68,8 +120,75 @@ export function mountWdTagPanel({
     inspEl,
     getRule,
     onSetFeatureRole: (feat, role) => setFeatureRole(feat, role),
+    onRemoveFromTag: (mediaId, btn) => removeMissedMediaIds([mediaId], { askConfirm: false, btn }),
+    onIgnoreTag: (feat) => applyNoisePatch({ add_tags: [feat] }, `已全域屏蔽「${formatFeatTitle(feat)}」`),
     isUnmounted: () => unmounted,
   });
+
+  function countNoiseActive(nf) {
+    if (!nf) return 0;
+    let n = 0;
+    for (const p of NOISE_PRESETS) {
+      if (nf[p.key]) n += 1;
+    }
+    return n + (Array.isArray(nf.ignored_tags) ? nf.ignored_tags.length : 0);
+  }
+
+  async function applyNoisePatch(patch, okMsg = '') {
+    try {
+      const updated = await api.patchWdNoiseFilter(patch);
+      noiseFilter = updated;
+      if (curStatus && typeof curStatus === 'object') {
+        curStatus = { ...curStatus, noise_filter: updated };
+      }
+      renderNoisePanel();
+      if (okMsg) toast(okMsg);
+      if (!unmounted) {
+        await Promise.all([loadStats(), runPreview()]);
+      }
+      return true;
+    } catch (err) {
+      toast(err?.detail || '更新降噪設定失敗', true);
+      return false;
+    }
+  }
+
+  async function removeMissedMediaIds(mediaIds, { askConfirm = false, btn = null } = {}) {
+    const ids = [...new Set((Array.isArray(mediaIds) ? mediaIds : []).map((x) => String(x || '').trim()).filter(Boolean))];
+    if (ids.length === 0) return false;
+    const latestTag = getTag();
+    const tagName = latestTag?.name || '此標籤';
+    if (askConfirm) {
+      const ok = await confirmDanger({
+        title: `從 ${ids.length} 張圖移除「${tagName}」？`,
+        message: '僅移除這批漏掉圖片上的此標籤，不會刪除圖片檔案本身。',
+        confirmText: '移除標籤',
+      });
+      if (!ok) return false;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      await api.batchUpdateMediaTags({
+        media_ids: ids,
+        remove_tag_ids: [tagId],
+      });
+      const freshTags = await api.listTags(false).catch(() => null);
+      if (freshTags) applyTagsPayload(freshTags);
+      events.emit('tags:changed', { silent: false });
+      events.emit('media:changed');
+      onClassified?.({ removed_links: ids.length });
+      toast(ids.length === 1 ? `已從此圖移除「${tagName}」` : `已從 ${ids.length} 張漏掉圖片移除「${tagName}」`);
+      if (!unmounted) {
+        await Promise.all([loadStats(), runPreview()]);
+      }
+      return true;
+    } catch (err) {
+      toast(err?.detail || '移除標籤失敗', true);
+      return false;
+    } finally {
+      if (btn && btn.isConnected) btn.disabled = false;
+    }
+  }
 
   function setFeatureRole(featRaw, nextRole) {
     const feat = String(featRaw || '').trim().toLowerCase();
@@ -124,14 +243,18 @@ export function mountWdTagPanel({
       listEl.innerHTML = `<div class="wd-empty-box">統計載入中…</div>`;
     }
     try {
-      const res = await api.getTagWdStats(tagId, { min_score: ms, limit: 180 });
+      const res = await api.getTagWdStats(tagId, { min_score: ms, limit: 260 });
       if (unmounted || mySeq !== statsSeq) return;
       statsData = res;
+      if (res.noise_filter && typeof res.noise_filter === 'object') {
+        noiseFilter = res.noise_filter;
+      }
       savedRule = cloneRule(res.wd_rule);
       if (!draftRules.has(tagId)) {
         draftRules.set(tagId, cloneRule(res.wd_rule));
       }
       renderRuleCard();
+      renderNoisePanel();
       renderFeatureList();
     } catch (err) {
       if (unmounted || mySeq !== statsSeq) return;
@@ -144,7 +267,7 @@ export function mountWdTagPanel({
     const mySeq = ++previewSeq;
     const rule = getRule();
     try {
-      const res = await api.previewTagWdRule(tagId, rule, 24);
+      const res = await api.previewTagWdRule(tagId, rule, 48);
       if (unmounted || mySeq !== previewSeq) return;
       previewData = res;
       renderPreviewBox();
@@ -195,6 +318,29 @@ export function mountWdTagPanel({
         inspector.renderIfOpen();
         schedulePreview();
       },
+      onRescanTag: async (btn) => {
+        const latest = getTag();
+        const engName = curStatus?.wd_engine?.name || '目前底模';
+        const cnt = statsData ? Number(statsData.tag_total_images || 0) : Number(latest?.count || 0);
+        const ok = await confirmDanger({
+          title: `以「${engName}」重掃「${latest?.name || '此標籤'}」？`,
+          message: `將使用 ${engName} 重新萃取此標籤的 ${cnt} 張靜態圖特徵詞條（純 CPU 背景執行）。`,
+          confirmText: '開始重掃',
+        });
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          const res = await api.startWdExtract({ force: true, tag_id: tagId, auto_apply_rules: false });
+          curStatus = res.status || curStatus;
+          onStatusChanged?.(curStatus);
+          renderRuleCard();
+          toast(`已開始重掃「${latest?.name || ''}」(${engName})`);
+          if (typeof onStatusChanged !== 'function') startLocalPoll();
+        } catch (err) {
+          toast(err?.detail || '啟動重掃失敗', true);
+          if (btn.isConnected) btn.disabled = false;
+        }
+      },
       onSave: async (btn) => {
         btn.disabled = true;
         try {
@@ -236,8 +382,10 @@ export function mountWdTagPanel({
   }
 
   function renderPreviewBox() {
+    const curTagName = getTag()?.name || '';
     renderWdPreviewBox({
       box: container.querySelector('[data-wd-preview-box]'),
+      curTagName,
       rule: getRule(),
       previewData,
       previewTab,
@@ -246,7 +394,71 @@ export function mountWdTagPanel({
         renderPreviewBox();
       },
       onQuickNot: (feat) => setFeatureRole(feat, 'not'),
-      onInspectMedia: (mediaId, thumbUrl) => inspector.open(mediaId, thumbUrl),
+      onInspectMedia: (mediaId, thumbUrl, fromMissed) => inspector.open(mediaId, thumbUrl, {
+        canRemoveTag: Boolean(fromMissed),
+        tagName: curTagName,
+      }),
+      onRemoveMissed: (mediaId, btn) => removeMissedMediaIds([mediaId], { askConfirm: false, btn }),
+      onRemoveAllMissed: (allIds, btn) => removeMissedMediaIds(allIds, { askConfirm: true, btn }),
+    });
+  }
+
+  function renderNoisePanel() {
+    const toggleBtn = container.querySelector('[data-wd-noise-toggle]');
+    const activeCnt = countNoiseActive(noiseFilter);
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', noiseOpen || activeCnt > 0);
+      toggleBtn.textContent = activeCnt > 0 ? `降噪·${activeCnt}` : '降噪';
+    }
+    const panel = container.querySelector('[data-wd-noise-panel]');
+    if (!panel) return;
+    if (!noiseOpen) {
+      panel.classList.add('hidden');
+      panel.innerHTML = '';
+      return;
+    }
+    const filteredOut = Number(statsData?.filtered_out_count || 0);
+    const ignoredList = Array.isArray(noiseFilter?.ignored_tags) ? noiseFilter.ignored_tags : [];
+    panel.classList.remove('hidden');
+    panel.innerHTML = `
+      <div class="wd-noise-head">
+        <span class="wd-noise-title">全域降噪（全標籤共用・不刪原始詞條${filteredOut > 0 ? ` · 本標已濾 ${filteredOut} 詞` : ''}）</span>
+        ${ignoredList.length > 0 ? '<button type="button" class="btn btn-ghost btn-sm" data-wd-noise-clear-manual>清空手動屏蔽</button>' : ''}
+      </div>
+      <div class="wd-noise-toggles">
+        ${NOISE_PRESETS.map((p) => `
+          <button type="button" class="wd-ptab-btn ${noiseFilter?.[p.key] ? 'active' : ''}" data-wd-noise-cat="${p.key}">${p.label}</button>
+        `).join('')}
+      </div>
+      ${ignoredList.length > 0 ? `
+        <div class="wd-noise-manual">
+          <span class="wd-noise-sub">已手動屏蔽（${ignoredList.length}）：</span>
+          <div class="wd-chip-wrap">
+            ${ignoredList.map((t) => `
+              <button type="button" class="wd-noise-chip" data-wd-unignore="${escapeHtml(t)}" title="點擊解除屏蔽 · ${escapeHtml(formatFeatTitle(t))}">
+                ${renderFeatLabel(t, { showEn: false })}<span class="wd-chip-x">×</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      ` : '<div class="wd-noise-sub">提示：點下方任何詞條最右側的 ⊘ 即可一鍵加入全域屏蔽。</div>'}
+    `;
+
+    panel.querySelectorAll('[data-wd-noise-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.wdNoiseCat;
+        if (!k) return;
+        applyNoisePatch({ [k]: !Boolean(noiseFilter?.[k]) });
+      });
+    });
+    panel.querySelectorAll('[data-wd-unignore]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = btn.dataset.wdUnignore;
+        if (t) applyNoisePatch({ remove_tags: [t] }, `已解除屏蔽「${formatFeatTitle(t)}」`);
+      });
+    });
+    panel.querySelector('[data-wd-noise-clear-manual]')?.addEventListener('click', () => {
+      applyNoisePatch({ ignored_tags: [] }, '已清空手動屏蔽詞');
     });
   }
 
@@ -256,10 +468,12 @@ export function mountWdTagPanel({
       curStatus,
       statsData,
       rule: getRule(),
+      noiseFilter,
       searchQuery,
       sortMode,
       onlySelected,
       onSetRole: (feat, role) => setFeatureRole(feat, role),
+      onIgnoreTag: (feat) => applyNoisePatch({ add_tags: [feat] }, `已全域屏蔽「${formatFeatTitle(feat)}」`),
     });
   }
 
@@ -271,7 +485,7 @@ export function mountWdTagPanel({
         <div class="wd-feat-toolbar">
           <div class="search-input-wrap wd-search-wrap">
             <span class="search-input-icon">${ICONS.search}</span>
-            <input class="input wd-search-input" data-wd-feat-search type="search" placeholder="篩選或輸入詞條…" autocomplete="off">
+            <input class="input wd-search-input" data-wd-feat-search type="search" placeholder="搜中／英詞條…" autocomplete="off">
           </div>
           <div class="wd-toolbar-right">
             <select class="ts-sort-select wd-sort-sel" data-wd-feat-sort>
@@ -280,8 +494,11 @@ export function mountWdTagPanel({
               <option value="selected">已勾選</option>
             </select>
             <button type="button" class="wd-ptab-btn" data-wd-only-sel>已勾選</button>
+            <button type="button" class="wd-ptab-btn" data-wd-noise-toggle title="全域降噪：整類隱藏角色／馬賽克／髮色與管理屏蔽詞">降噪</button>
+            <button type="button" class="wd-ptab-btn ${isWdZhEnabled() ? 'active' : ''}" data-wd-lang-toggle title="切換繁體中文對照／純英文顯示">${isWdZhEnabled() ? '中' : 'EN'}</button>
           </div>
         </div>
+        <div class="wd-noise-panel hidden" data-wd-noise-panel></div>
         <div class="wd-feat-list" data-wd-feat-list></div>
       </div>
     </div>
@@ -300,11 +517,39 @@ export function mountWdTagPanel({
     e.currentTarget.classList.toggle('active', onlySelected);
     renderFeatureList();
   });
+  container.querySelector('[data-wd-noise-toggle]')?.addEventListener('click', () => {
+    noiseOpen = !noiseOpen;
+    renderNoisePanel();
+  });
+  container.querySelector('[data-wd-lang-toggle]')?.addEventListener('click', (e) => {
+    const next = !isWdZhEnabled();
+    setWdZhEnabled(next);
+    e.currentTarget.classList.toggle('active', next);
+    e.currentTarget.textContent = next ? '中' : 'EN';
+    renderRuleCard();
+    renderPreviewBox();
+    renderNoisePanel();
+    renderFeatureList();
+    inspector.renderIfOpen();
+  });
 
   renderRuleCard();
   renderPreviewBox();
+  renderNoisePanel();
   loadStats();
   runPreview();
+
+  // 按需懶載入一次繁體中文詞典，載完即補上所有繁中對照顯示
+  if (!isWdDictLoaded()) {
+    ensureWdDictLoaded().then(() => {
+      if (unmounted) return;
+      renderRuleCard();
+      renderPreviewBox();
+      renderNoisePanel();
+      renderFeatureList();
+      inspector.renderIfOpen();
+    });
+  }
 
   return {
     setStatus(nextStatus) {
@@ -320,6 +565,7 @@ export function mountWdTagPanel({
     isDirty,
     unmount() {
       unmounted = true;
+      stopLocalPoll();
       if (previewDebounce) {
         clearTimeout(previewDebounce);
         previewDebounce = null;
@@ -327,291 +573,4 @@ export function mountWdTagPanel({
       inspector.close();
     },
   };
-}
-
-// 獨立 WD 統計彈窗，複用 mountWdTagPanel
-export async function openWdStatsSheet({
-  initialTagId = null,
-  useSubmodal = true,
-  onUpdated = null,
-} = {}) {
-  const hostRoot = useSubmodal ? dom.submodalRoot : dom.modalRoot;
-  const closeAttr = useSubmodal ? 'data-close-submodal' : 'data-close-modal';
-
-  try {
-    if (!state.tags || state.tags.length === 0) {
-      const fresh = await api.listTags(false);
-      applyTagsPayload(fresh);
-    }
-  } catch { /* 使用記憶體現有標籤 */ }
-
-  let status = null;
-  try {
-    status = await api.getWdStatus();
-  } catch (err) {
-    toast(err.detail || '無法讀取 WD 狀態', true);
-    return;
-  }
-
-  const getCustomTags = () => state.tags.filter((t) => !t.is_format_tag && !t.ai_skip_media);
-  const customTags = getCustomTags();
-  let activeTagId = (initialTagId && customTags.some((t) => t.id === initialTagId))
-    ? initialTagId
-    : (customTags[0]?.id || null);
-
-  let closed = false;
-  let pollTimer = null;
-  let wasRunning = Boolean(status?.running);
-  let activePanel = null;
-  const draftRules = new Map();
-
-  function cleanup() {
-    closed = true;
-    activePanel?.unmount?.();
-    activePanel = null;
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  function ensurePolling() {
-    if (status?.running && !pollTimer) {
-      pollTimer = setInterval(async () => {
-        if (closed) {
-          cleanup();
-          return;
-        }
-        try {
-          const next = await api.getWdStatus();
-          if (closed) return;
-          const justFinished = wasRunning && !next.running;
-          wasRunning = Boolean(next.running);
-          status = next;
-          renderTopBar();
-          activePanel?.setStatus?.(status);
-          if (justFinished) {
-            clearInterval(pollTimer);
-            pollTimer = null;
-            if (next.last_summary) toast(next.last_summary, Boolean(next.last_error));
-            activePanel?.refresh?.();
-          }
-        } catch { /* 略過單次輪詢失敗 */ }
-      }, 1200);
-    } else if (!status?.running && pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  }
-
-  function renderTopBar() {
-    const bar = hostRoot.querySelector('#wd-ctrl-bar');
-    if (!bar || !status) return;
-    const total = Number(status.total_images || 0);
-    const scanned = Number(status.scanned_images || 0);
-    const unscanned = Number(status.unscanned_images || 0);
-    const ruledCount = Number(status.tags_with_wd_rules || 0);
-    const pct = status.running
-      ? (status.total > 0 ? Math.min(100, Math.round((status.current / status.total) * 100)) : 12)
-      : (total > 0 ? Math.min(100, Math.round((scanned / total) * 100)) : 0);
-
-    const sub = hostRoot.querySelector('#wd-sheet-sub');
-    if (sub) sub.textContent = `已掃 ${scanned}/${total} · 規則 ${ruledCount}`;
-
-    if (status.running) {
-      bar.innerHTML = `
-        <div class="wd-ctrl-status">
-          <div class="wd-ctrl-line">
-            <span class="ai-status-pill is-active">萃取中</span>
-            <span class="wd-ctrl-text">${escapeHtml(status.current_label || '處理中…')}</span>
-          </div>
-          <div class="ai-progress-track"><div class="ai-progress-fill" style="width:${pct}%"></div></div>
-        </div>
-        <div class="wd-ctrl-actions">
-          <button type="button" class="btn btn-danger-outline btn-sm" id="wd-stop-extract">${icon('stop')}<span>停止</span></button>
-        </div>
-      `;
-      bar.querySelector('#wd-stop-extract')?.addEventListener('click', async (e) => {
-        e.currentTarget.disabled = true;
-        try {
-          const res = await api.cancelWdExtract();
-          status = res.status || status;
-          toast('已送出停止指令');
-          renderTopBar();
-        } catch (err) {
-          toast(err.detail || '無法停止', true);
-        }
-      });
-      return;
-    }
-
-    const extractLabel = unscanned > 0 ? `萃取(${unscanned})` : '重掃全庫';
-    const extractForce = unscanned === 0;
-    bar.innerHTML = `
-      <div class="wd-ctrl-status">
-        <div class="wd-ctrl-line">
-          <span class="wd-stat-pill ${scanned >= total && total > 0 ? 'is-ok' : ''}">${scanned}/${total}</span>
-          ${!status.wd_ready ? '<span class="wd-stat-pill is-err">未就緒</span>' : ''}
-        </div>
-        <div class="ai-progress-track"><div class="ai-progress-fill is-wd" style="width:${pct}%"></div></div>
-      </div>
-      <div class="wd-ctrl-actions">
-        <button type="button" class="btn ${unscanned > 0 ? 'btn-primary' : 'btn-secondary'} btn-sm" id="wd-start-extract" ${status.wd_ready && total > 0 ? '' : 'disabled'}>
-          ${icon('bolt')}<span>${extractLabel}</span>
-        </button>
-        <button type="button" class="btn btn-secondary btn-sm" id="wd-classify-all" ${ruledCount > 0 && scanned > 0 ? '' : 'disabled'}>
-          ${icon('checkCircle')}<span>純碼分析</span>
-        </button>
-      </div>
-    `;
-
-    bar.querySelector('#wd-start-extract')?.addEventListener('click', async (e) => {
-      if (extractForce) {
-        const ok = await confirmDanger({
-          title: `重新萃取 ${total} 張詞條？`,
-          message: '將重新掃描全庫靜態圖。',
-          confirmText: '重新萃取',
-        });
-        if (!ok) return;
-      }
-      e.currentTarget.disabled = true;
-      try {
-        const res = await api.startWdExtract({ force: extractForce, auto_apply_rules: false });
-        status = res.status || status;
-        wasRunning = true;
-        toast('已開始背景萃取');
-        renderTopBar();
-        ensurePolling();
-      } catch (err) {
-        toast(err.detail || '無法啟動', true);
-        e.currentTarget.disabled = false;
-      }
-    });
-
-    bar.querySelector('#wd-classify-all')?.addEventListener('click', async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try {
-        const dry = await api.runWdClassify({ only_untagged: false, dry_run: true });
-        if (dry.added_links === 0 && dry.removed_links === 0) {
-          toast('全庫已符合規則');
-          return;
-        }
-        const ok = await confirmDanger({
-          title: `套用 ${dry.active_rules_count} 條規則？`,
-          message: `更新 ${dry.updated_media} 張（+${dry.added_links}${dry.removed_links ? ` / −${dry.removed_links}` : ''}）`,
-          confirmText: '套用',
-        });
-        if (!ok) return;
-        const res = await api.runWdClassify({ only_untagged: false, dry_run: false });
-        toast(`完成：更新 ${res.updated_media} 張（+${res.added_links}）`);
-        const [freshTags, freshStatus] = await Promise.all([api.listTags(false), api.getWdStatus()]);
-        applyTagsPayload(freshTags);
-        status = freshStatus;
-        events.emit('tags:changed', { silent: false });
-        events.emit('media:changed');
-        onUpdated?.();
-        renderTopBar();
-        renderTagNav();
-        activePanel?.setStatus?.(status);
-        activePanel?.refresh?.();
-      } catch (err) {
-        toast(err.detail || '純碼分析失敗', true);
-      } finally {
-        btn.disabled = false;
-      }
-    });
-  }
-
-  function renderTagNav() {
-    const nav = hostRoot.querySelector('#wd-tag-nav');
-    if (!nav) return;
-    const list = getCustomTags();
-    if (list.length === 0) {
-      nav.innerHTML = `<div class="wd-empty-box">尚無標籤</div>`;
-      return;
-    }
-    nav.innerHTML = list.map((t) => {
-      const rule = draftRules.get(t.id) || t.wd_rule;
-      const compact = formatWdRuleCompact(rule);
-      const isActive = t.id === activeTagId;
-      return `
-        <button type="button" class="wd-tag-item ${isActive ? 'active' : ''}" data-wd-tag="${escapeHtml(t.id)}">
-          <span class="wd-tag-name">${escapeHtml(t.name)}</span>
-          <span class="wd-tag-meta">
-            ${compact ? `<span class="wd-tag-pill is-rule">${escapeHtml(compact)}</span>` : ''}
-            <span class="wd-tag-cnt">${t.count || 0}</span>
-          </span>
-        </button>
-      `;
-    }).join('');
-
-    nav.querySelectorAll('[data-wd-tag]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextId = btn.dataset.wdTag;
-        if (!nextId || nextId === activeTagId) return;
-        activeTagId = nextId;
-        renderTagNav();
-        mountActiveTag();
-      });
-    });
-  }
-
-  function mountActiveTag() {
-    activePanel?.unmount?.();
-    activePanel = null;
-    const main = hostRoot.querySelector('#wd-main');
-    const insp = hostRoot.querySelector('#wd-inspector');
-    if (!main) return;
-    const tag = activeTagId ? findTagById(activeTagId) : null;
-    if (!tag) {
-      main.innerHTML = `<div class="wd-empty-box">請選擇標籤</div>`;
-      return;
-    }
-    activePanel = mountWdTagPanel({
-      container: main,
-      inspectorHost: insp,
-      tag,
-      status,
-      draftStore: draftRules,
-      onRuleSaved: (updatedTag) => {
-        renderTagNav();
-        onUpdated?.(updatedTag);
-      },
-      onStatusChanged: (nextStatus) => {
-        status = nextStatus;
-        renderTopBar();
-      },
-      onClassified: () => {
-        renderTagNav();
-        onUpdated?.();
-      },
-    });
-  }
-
-  const shellHtml = `
-    <div class="sheet wd-sheet">
-      <div class="sheet-header wd-header">
-        <div class="wd-head-title">
-          <h2 class="sheet-title ico-row">${icon('barChart', 'is-md')}<span>WD 統計</span></h2>
-          <div class="ts-subtitle" id="wd-sheet-sub">載入中…</div>
-        </div>
-        <button type="button" class="icon-btn" ${closeAttr} aria-label="關閉">${ICONS.close}</button>
-      </div>
-      <div class="wd-ctrl-bar" id="wd-ctrl-bar"></div>
-      <div class="wd-layout">
-        <aside class="wd-tag-nav" id="wd-tag-nav"></aside>
-        <section class="wd-main" id="wd-main"></section>
-      </div>
-      <div id="wd-inspector" class="wd-inspector hidden"></div>
-    </div>
-  `;
-
-  if (useSubmodal) openSubmodal(shellHtml, cleanup);
-  else openModal('wd-stats', shellHtml, cleanup);
-
-  renderTopBar();
-  renderTagNav();
-  mountActiveTag();
-  ensurePolling();
 }

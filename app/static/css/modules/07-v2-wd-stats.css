@@ -1,209 +1,12 @@
-/* Para v2 模組：WD-Eva02 全庫特徵統計與純程式碼規則工作台（零 !important） */
-
-.sheet.wd-sheet {
-  position: relative;
-  width: min(1080px, 96vw);
-  max-width: 1080px;
-  height: min(90dvh, 820px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.wd-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.wd-head-title {
-  min-width: 0;
-}
-
-.sheet.wd-sheet .sheet-title {
-  white-space: nowrap;
-}
-
-/* ── 頂部全庫萃取與純碼總控條 ── */
-.wd-ctrl-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.025);
-  flex-shrink: 0;
-}
-
-.wd-ctrl-status {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.wd-ctrl-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12.5px;
-  color: var(--text-muted);
-}
-
-.wd-ctrl-text {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.wd-ctrl-summary {
-  font-size: 12px;
-  color: var(--text-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.wd-stat-pill {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.wd-stat-pill.is-ok {
-  background: var(--ok-bg);
-  color: var(--ok-accent);
-  border: 1px solid var(--ok-border);
-}
-
-.wd-stat-pill.is-err {
-  background: rgba(255, 69, 58, 0.16);
-  color: #ff9a94;
-}
+/* Para v2 模組：WD-Eva02 / Camie 特徵統計與純程式碼規則工作台（內嵌 Tag Studio） */
 
 .ai-progress-fill.is-wd {
-  background: linear-gradient(90deg, #56d492, #8ab4f8);
+  background: var(--blue);
 }
 
-.wd-ctrl-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.wd-ctrl-actions .btn-sm,
 .wd-rule-actions .btn-sm {
   white-space: nowrap;
   flex-shrink: 0;
-}
-
-/* ── 主體雙欄（桌機左標右統 / 手機頂橫列＋主捲動區） ── */
-.wd-layout {
-  flex: 1;
-  min-height: 0;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: 236px minmax(0, 1fr);
-  overflow: hidden;
-}
-
-.wd-tag-nav {
-  min-height: 0;
-  min-width: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  border-right: 1px solid var(--border);
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  background: rgba(255, 255, 255, 0.015);
-}
-
-.wd-tag-item {
-  width: 100%;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.wd-tag-item:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.wd-tag-item.active {
-  background: rgba(123, 224, 152, 0.12);
-  border-color: var(--ok-border);
-  font-weight: 700;
-}
-
-.wd-tag-name {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.wd-tag-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
-.wd-tag-cnt {
-  font-size: 11px;
-  color: var(--text-dim);
-}
-
-.wd-tag-pill {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.wd-tag-pill.is-rule {
-  background: var(--ok-bg);
-  color: var(--ok-accent);
-  border: 1px solid var(--ok-border);
-}
-
-.wd-tag-pill.is-dirty {
-  background: rgba(251, 188, 5, 0.18);
-  color: #ffe082;
-}
-
-.wd-main {
-  min-height: 0;
-  min-width: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 14px 16px 20px;
 }
 
 .wd-panel {
@@ -216,9 +19,9 @@
 
 /* ── 純碼規則設定卡 ── */
 .wd-rule-card {
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -273,15 +76,15 @@
 .wd-rule-lbl {
   font-size: 11px;
   font-weight: 700;
-  padding: 3px 7px;
-  border-radius: 6px;
+  padding: 3px 6px;
+  border-radius: var(--radius-xs);
   flex-shrink: 0;
   white-space: nowrap;
 }
 
 .wd-rule-lbl.is-must { background: var(--ok-bg); color: var(--ok-accent); }
 .wd-rule-lbl.is-any { background: var(--ai-bg); color: var(--ai-text); }
-.wd-rule-lbl.is-not { background: rgba(255, 69, 58, 0.16); color: #ff9a94; }
+.wd-rule-lbl.is-not { background: rgba(244, 33, 46, 0.16); color: #ff8e96; }
 
 .wd-chip-wrap {
   display: flex;
@@ -294,8 +97,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
-  border-radius: 999px;
+  padding: 3px 7px;
+  border-radius: var(--radius-xs);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -354,9 +157,9 @@
 .wd-thr-btn {
   height: 28px;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.04);
+  background: transparent;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
@@ -365,9 +168,9 @@
 }
 
 .wd-thr-btn.active {
-  background: #ffffff;
-  color: #000000;
-  border-color: #ffffff;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
 }
 
 .wd-rule-actions {
@@ -379,10 +182,10 @@
 
 /* ── 即時純碼試算預覽區 ── */
 .wd-preview-box {
-  padding: 11px 14px;
-  border-radius: 14px;
-  background: rgba(138, 180, 248, 0.06);
-  border: 1px solid rgba(138, 180, 248, 0.22);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--ai-bg);
+  border: 1px solid var(--ai-border);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -438,10 +241,10 @@
 
 .wd-ptab-btn {
   height: 28px;
-  padding: 0 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
   color: var(--text-muted);
   font-size: 11.5px;
   font-weight: 600;
@@ -451,9 +254,9 @@
 }
 
 .wd-ptab-btn.active {
-  background: #ffffff;
-  color: #000000;
-  border-color: #ffffff;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
 }
 
 .wd-hints-row {
@@ -486,14 +289,27 @@
   flex-shrink: 0;
   white-space: nowrap;
   height: 25px;
-  padding: 0 8px;
-  border-radius: 999px;
-  border: 1px dashed rgba(255, 105, 97, 0.55);
-  background: rgba(255, 69, 58, 0.12);
-  color: #ffb4af;
+  padding: 0 7px;
+  border-radius: var(--radius-xs);
+  border: 1px dashed rgba(244, 33, 46, 0.55);
+  background: rgba(244, 33, 46, 0.12);
+  color: #ff9fa6;
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.wd-missed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wd-missed-tip {
+  font-size: 11.5px;
+  color: var(--text-muted);
 }
 
 .wd-thumb-strip {
@@ -505,17 +321,63 @@
   scrollbar-width: thin;
 }
 
-.wd-thumb-card {
+.wd-thumb-wrap {
   position: relative;
+  flex-shrink: 0;
   width: 68px;
   height: 68px;
+}
+
+.wd-thumb-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
   padding: 0;
-  border-radius: 10px;
+  border-radius: 3px;
   overflow: hidden;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: #14141a;
-  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: block;
   cursor: pointer;
+}
+
+.wd-thumb-rm {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid rgba(244, 33, 46, 0.65);
+  background: rgba(0, 0, 0, 0.86);
+  color: #ff8e96;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.wd-thumb-rm:hover {
+  background: rgba(220, 53, 69, 0.92);
+  color: #ffffff;
+  border-color: rgba(255, 160, 154, 0.9);
+}
+
+.wd-thumb-rm:disabled {
+  opacity: 0.45;
+  cursor: wait;
+}
+
+.wd-insp-head-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .wd-thumb-card img {
@@ -586,8 +448,8 @@
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 8px 11px;
-  border-radius: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
   border: 1px dashed var(--ai-border);
   background: var(--ai-bg);
   font-size: 12.5px;
@@ -598,10 +460,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 11px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
 }
 
 .wd-feat-row.is-role-must {
@@ -637,12 +499,46 @@
 
 .wd-feat-name {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
   font-size: 13px;
   font-weight: 650;
   color: var(--text);
   word-break: break-word;
+  min-width: 0;
+}
+
+.wd-feat-zh {
+  color: var(--text);
+}
+
+.wd-feat-en {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-dim);
+  word-break: break-word;
+}
+
+.wd-dict-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wd-dict-suggest-head {
+  font-size: 11px;
+  color: var(--ai-text);
+  font-weight: 600;
+  padding: 0 2px;
+}
+
+.wd-manual-add.is-dict .wd-manual-text {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
 }
 
 .wd-prefix {
@@ -659,9 +555,9 @@
 .wd-feat-diff {
   font-size: 11px;
   font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -691,15 +587,15 @@
 }
 
 .wd-bar-track {
-  height: 5px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  height: 4px;
+  border-radius: 0;
+  background: var(--border-subtle);
   overflow: hidden;
 }
 
 .wd-bar-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: 0;
 }
 
 .wd-bar-fill.is-in { background: var(--ok-accent); }
@@ -723,10 +619,10 @@
 
 .wd-role-btn {
   height: 28px;
-  padding: 0 9px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: transparent;
   color: var(--text-muted);
   font-size: 12px;
   font-weight: 600;
@@ -736,26 +632,114 @@
 }
 
 .wd-role-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--surface-3);
   color: var(--text);
 }
 
 .wd-role-btn.is-must {
-  background: rgba(123, 224, 152, 0.24);
+  background: var(--ok-bg);
   border-color: var(--ok-accent);
-  color: #c8f9d6;
+  color: #8ee8c2;
 }
 
 .wd-role-btn.is-any {
-  background: rgba(138, 180, 248, 0.24);
+  background: var(--ai-bg);
   border-color: var(--ai-accent);
-  color: #dce9ff;
+  color: #9ad4ff;
 }
 
 .wd-role-btn.is-not {
-  background: rgba(255, 69, 58, 0.24);
-  border-color: #ff7970;
-  color: #ffc2be;
+  background: rgba(244, 33, 46, 0.2);
+  border-color: var(--red);
+  color: #ff9fa6;
+}
+
+.wd-ignore-btn {
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.wd-ignore-btn:hover {
+  border-color: rgba(244, 33, 46, 0.55);
+  background: rgba(244, 33, 46, 0.14);
+  color: #ff9fa6;
+}
+
+.wd-noise-panel {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wd-noise-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wd-noise-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.wd-noise-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.wd-noise-manual {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.wd-noise-sub {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.wd-noise-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.wd-noise-chip:hover {
+  border-color: rgba(255, 130, 122, 0.55);
+  color: #ffb4af;
+}
+
+.wd-insp-row.is-ignored {
+  opacity: 0.5;
 }
 
 .wd-empty-box {
@@ -781,9 +765,9 @@
 .wd-insp-card {
   width: min(520px, 100%);
   max-height: 84%;
-  border-radius: 16px;
-  background: #141419;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-sm);
+  background: #000000;
+  border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -808,10 +792,10 @@
 .wd-insp-thumb {
   width: 44px;
   height: 44px;
-  border-radius: 8px;
+  border-radius: 3px;
   object-fit: cover;
   flex-shrink: 0;
-  background: #0d0d11;
+  background: var(--surface-2);
 }
 
 .wd-insp-body {
@@ -821,7 +805,7 @@
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .wd-insp-row {
@@ -830,8 +814,9 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
 }
 
 .wd-insp-tag {
@@ -843,124 +828,14 @@
   word-break: break-word;
 }
 
-/* ── Tag Studio 內純碼規則小卡片與徽章 ── */
+/* ── Tag Studio 內純碼規則徽章 ── */
 .ts-badge.is-wd {
-  background: rgba(86, 212, 146, 0.16);
-  color: #8df0b8;
-  border: 1px solid rgba(86, 212, 146, 0.42);
-}
-
-.ts-wd-bar {
-  margin-bottom: 12px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(86, 212, 146, 0.06);
-  border: 1px solid rgba(86, 212, 146, 0.26);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.ts-wd-bar-info {
-  flex: 1;
-  min-width: 180px;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.ts-wd-bar-title {
-  font-size: 12.5px;
-  font-weight: 700;
-  color: #9df0b6;
-}
-
-.ts-wd-bar-desc {
-  font-size: 12px;
-  color: var(--text-muted);
-  word-break: break-word;
+  background: var(--ok-bg);
+  color: var(--ok-accent);
+  border: 1px solid var(--ok-border);
 }
 
 /* ── 手機響應式（360px / 393px / 412px 零截斷零直排） ── */
-@media (max-width: 959px) {
-  .sheet.wd-sheet {
-    width: 100vw;
-    max-width: 100vw;
-    height: 100dvh;
-    max-height: 100dvh;
-    border-radius: 0;
-    border-top: none;
-  }
-
-  .wd-header {
-    padding: calc(10px + var(--safe-top)) 12px 8px;
-  }
-
-  .sheet.wd-sheet .sheet-title {
-    font-size: 15px;
-  }
-
-  .wd-ctrl-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
-    padding: 8px 12px;
-  }
-
-  .wd-ctrl-actions {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
-  }
-
-  .wd-ctrl-actions .btn-sm {
-    width: 100%;
-    padding: 0 8px;
-    font-size: 12px;
-    min-height: 34px;
-  }
-
-  .wd-layout {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .wd-tag-nav {
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-    padding: 7px 10px;
-    gap: 6px;
-    flex-shrink: 0;
-    scrollbar-width: none;
-  }
-
-  .wd-tag-nav::-webkit-scrollbar { display: none; }
-
-  .wd-tag-item {
-    width: auto;
-    max-width: 170px;
-    flex-shrink: 0;
-    padding: 6px 10px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.04);
-    font-size: 12px;
-  }
-
-  .wd-main {
-    padding: 10px 12px calc(16px + var(--safe-bottom));
-  }
-
-  /* Tag Studio 手機 3 鈕維持 3 欄剛好寬敞 */
-  .ts-header-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 600px) {
   .wd-feat-row,
   .wd-insp-row {
@@ -1014,4 +889,21 @@
   .wd-rule-actions {
     justify-content: flex-end;
   }
+}
+
+/* 保留 WD 規則標籤膠囊樣式（供 wd_rule_preview.js 使用） */
+.wd-tag-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.wd-tag-pill.is-rule {
+  background: var(--ok-bg);
+  color: var(--ok-accent);
+  border: 1px solid var(--ok-border);
 }

@@ -39,6 +39,15 @@ export function openCoverEditor({
     destroyed: false,
   };
 
+  let pickerObserver = null;
+
+  function disconnectPickerObserver() {
+    if (pickerObserver) {
+      pickerObserver.disconnect();
+      pickerObserver = null;
+    }
+  }
+
   function cleanupObjectUrl() {
     if (state.uploadPreviewUrl) {
       URL.revokeObjectURL(state.uploadPreviewUrl);
@@ -62,6 +71,7 @@ export function openCoverEditor({
   function close() {
     if (state.destroyed) return;
     state.destroyed = true;
+    disconnectPickerObserver();
     stopPreviewVideo();
     cleanupObjectUrl();
     container.onclick = null;
@@ -249,9 +259,56 @@ export function openCoverEditor({
     }
   }
 
+  function mountChunkedGrid({ scrollEl, gridEl, items, buildItemHtml, onPick }) {
+    disconnectPickerObserver();
+    const CHUNK = 120;
+    let rendered = 0;
+
+    const sentinel = document.createElement('div');
+    sentinel.className = 'cover-picker-sentinel';
+    scrollEl.appendChild(sentinel);
+
+    const appendNext = () => {
+      if (state.destroyed || rendered >= items.length) {
+        sentinel.remove();
+        disconnectPickerObserver();
+        return;
+      }
+      const slice = items.slice(rendered, rendered + CHUNK);
+      rendered += slice.length;
+      const frag = document.createElement('template');
+      frag.innerHTML = slice.map(buildItemHtml).join('');
+      const nodes = [...frag.content.children];
+      gridEl.appendChild(frag.content);
+      for (const el of nodes) observeThumbImages(el);
+      if (rendered >= items.length) {
+        sentinel.remove();
+        disconnectPickerObserver();
+      }
+    };
+
+    gridEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('.cover-pick-item');
+      if (!btn || !gridEl.contains(btn)) return;
+      onPick(btn);
+    });
+
+    appendNext();
+    if (rendered < items.length) {
+      pickerObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((en) => en.isIntersecting)) appendNext();
+        },
+        { rootMargin: '360px 0px' },
+      );
+      pickerObserver.observe(sentinel);
+    }
+  }
+
   function renderTabPanel() {
     const panel = container.querySelector('#ce-tab-panel');
     if (!panel) return;
+    disconnectPickerObserver();
     const scopeName = isUntagged ? '「無標籤」' : (isCollection ? '此集合' : '此標籤');
 
     if (state.tab === 'image') {
@@ -263,24 +320,22 @@ export function openCoverEditor({
         panel.innerHTML = `<div class="form-hint" style="text-align:center;padding:18px 0">${scopeName}目前沒有圖片，可改用影片擷取或上傳專屬封面</div>`;
         return;
       }
-      panel.innerHTML = `
-        <div class="cover-picker-grid">
-          ${state.images.slice(0, 80).map((item) => `
-            <button type="button" class="cover-pick-item ${state.selectedImageId === item.id ? 'selected' : ''}" data-pick-image="${escapeHtml(item.id)}">
-              <img data-private="1" data-src="${escapeHtml(item.thumb_url)}" alt="" decoding="async">
-            </button>
-          `).join('')}
-        </div>
-      `;
-      observeThumbImages(panel);
-      panel.querySelectorAll('[data-pick-image]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+      panel.innerHTML = `<div class="cover-picker-scroll"><div class="cover-picker-grid"></div></div>`;
+      mountChunkedGrid({
+        scrollEl: panel.querySelector('.cover-picker-scroll'),
+        gridEl: panel.querySelector('.cover-picker-grid'),
+        items: state.images,
+        buildItemHtml: (item) => `
+          <button type="button" class="cover-pick-item ${state.selectedImageId === item.id ? 'selected' : ''}" data-pick-image="${escapeHtml(item.id)}">
+            <img data-private="1" data-src="${escapeHtml(item.thumb_url)}" alt="" decoding="async">
+          </button>
+        `,
+        onPick: (btn) => {
           state.selectedImageId = btn.dataset.pickImage;
-          panel.querySelectorAll('.cover-pick-item').forEach((el) => {
-            el.classList.toggle('selected', el.dataset.pickImage === state.selectedImageId);
-          });
+          panel.querySelectorAll('.cover-pick-item.selected').forEach((el) => el.classList.remove('selected'));
+          btn.classList.add('selected');
           renderPreviewMedia();
-        });
+        },
       });
       return;
     }
@@ -295,14 +350,7 @@ export function openCoverEditor({
         return;
       }
       panel.innerHTML = `
-        <div class="cover-picker-grid">
-          ${state.videos.slice(0, 60).map((item) => `
-            <button type="button" class="cover-pick-item ${state.selectedVideoId === item.id ? 'selected' : ''}" data-pick-video="${escapeHtml(item.id)}">
-              <img data-private="1" data-src="${escapeHtml(item.thumb_url)}" alt="" decoding="async">
-              ${item.duration ? `<span class="video-pill" style="font-size:10px;padding:1px 5px">${escapeHtml(formatDuration(item.duration))}</span>` : ''}
-            </button>
-          `).join('')}
-        </div>
+        <div class="cover-picker-scroll"><div class="cover-picker-grid"></div></div>
         <div class="scrubber-box">
           <div class="scrubber-row">
             <span>擷取時間點</span>
@@ -317,18 +365,25 @@ export function openCoverEditor({
           </div>
         </div>
       `;
-      observeThumbImages(panel);
-      panel.querySelectorAll('[data-pick-video]').forEach((btn) => {
-        btn.addEventListener('click', () => {
+      mountChunkedGrid({
+        scrollEl: panel.querySelector('.cover-picker-scroll'),
+        gridEl: panel.querySelector('.cover-picker-grid'),
+        items: state.videos,
+        buildItemHtml: (item) => `
+          <button type="button" class="cover-pick-item ${state.selectedVideoId === item.id ? 'selected' : ''}" data-pick-video="${escapeHtml(item.id)}">
+            <img data-private="1" data-src="${escapeHtml(item.thumb_url)}" alt="" decoding="async">
+            ${item.duration ? `<span class="video-pill" style="font-size:10px;padding:1px 5px">${escapeHtml(formatDuration(item.duration))}</span>` : ''}
+          </button>
+        `,
+        onPick: (btn) => {
           if (state.selectedVideoId === btn.dataset.pickVideo) return;
           state.selectedVideoId = btn.dataset.pickVideo;
           state.videoTimestamp = 0;
           state.videoDuration = 0;
-          panel.querySelectorAll('.cover-pick-item').forEach((el) => {
-            el.classList.toggle('selected', el.dataset.pickVideo === state.selectedVideoId);
-          });
+          panel.querySelectorAll('.cover-pick-item.selected').forEach((el) => el.classList.remove('selected'));
+          btn.classList.add('selected');
           renderPreviewMedia();
-        });
+        },
       });
       const slider = panel.querySelector('#ce-video-range');
       if (slider) {
@@ -430,14 +485,14 @@ export function openCoverEditor({
   }
 
   container.innerHTML = `
-    <div class="sheet">
+    <div class="sheet cover-sheet">
       <div class="sheet-header">
         <h2 class="sheet-title">自訂封面 · ${escapeHtml(tag.name)}</h2>
         <button type="button" class="icon-btn" id="ce-close-btn" aria-label="關閉">
           <svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
         </button>
       </div>
-      <div class="sheet-body">
+      <div class="sheet-body cover-sheet-body">
         <div class="cover-stage">
           <div id="ce-preview-frame" class="cover-preview-frame"></div>
           <div id="ce-focal-hint" class="cover-focal-hint"></div>
@@ -448,7 +503,7 @@ export function openCoverEditor({
           <button type="button" class="tab-btn ${state.tab === 'video' ? 'active' : ''}" data-ce-tab="video">從影片抓畫面</button>
           <button type="button" class="tab-btn ${state.tab === 'upload' ? 'active' : ''}" data-ce-tab="upload">上傳專屬封面</button>
         </div>
-        <div id="ce-tab-panel"></div>
+        <div id="ce-tab-panel" class="cover-tab-panel"></div>
       </div>
       <div class="sheet-footer">
         <button type="button" class="btn btn-secondary" id="ce-reset-btn">重設自動封面</button>

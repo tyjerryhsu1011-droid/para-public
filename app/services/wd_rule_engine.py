@@ -10,6 +10,12 @@ from app.config import ConfigManager
 from app.db import UNTAGGED_ID, Database
 from app.infra.fs_utils import AUTO_FORMAT_TAG_NAMES_CF, is_ai_skip_tag_name
 from app.media import MediaService
+from app.services.tag_logic import rules_use_wd
+from app.services.wd_noise import (
+    is_wd_tag_ignored,
+    merge_wd_noise_filter,
+    normalize_wd_noise_filter,
+)
 from app.services.wd_rules_core import (
     evaluate_wd_rule,
     extract_tag_scores_map,
@@ -26,9 +32,10 @@ __all__ = [
     "normalize_wd_rule",
 ]
 
-# 單次掃描保存至 DB 的寬鬆門檻（0.22），讓使用者日後調整 0.25/0.35/0.50 門檻完全免重跑 ONNX
+# 單次掃描保存至 DB 的寬鬆門檻（0.22），讓使用者日後調整門檻免重跑 ONNX
 _WD_STORE_THRESHOLD = 0.22
-_WD_STORE_MAX_TAGS = 64
+_WD_STORE_MAX_TAGS = 80
+_CAMIE_STORE_MAX_TAGS = 360
 _WD_BATCH_COMMIT_SIZE = 12
 
 
@@ -65,6 +72,9 @@ class WDRuleEngine:
         }
 
     def get_status(self) -> dict[str, Any]:
+        # 先讀背景執行狀態再查 DB，避免萃取剛完成卻讀到完成前的舊計數
+        with self._lock:
+            snap = dict(self.job_state)
         with self.db.read() as conn:
             total_images = int(
                 conn.execute(
@@ -87,8 +97,6 @@ class WDRuleEngine:
                 rule = {}
             if is_active_wd_rule(rule):
                 tags_with_wd_rules += 1
-        with self._lock:
-            snap = dict(self.job_state)
         snap.update(
             {
                 "total_images": total_images,
@@ -97,9 +105,103 @@ class WDRuleEngine:
                 "tags_with_wd_rules": tags_with_wd_rules,
                 "wd_enabled": self.wd_tagger.enabled,
                 "wd_ready": self.wd_tagger.is_ready(),
+                "wd_engine": self.wd_tagger.get_active_engine_info(),
+                "wd_engines": self.wd_tagger.list_available_engines(),
+                "noise_filter": self.get_noise_filter(),
             }
         )
         return snap
+
+    def get_noise_filter(self) -> dict[str, Any]:
+        return normalize_wd_noise_filter(self.config.get("ai_wd_noise_filter"))
+
+    def update_noise_filter(self, patch: dict[str, Any]) -> dict[str, Any]:
+        merged = merge_wd_noise_filter(self.config.get("ai_wd_noise_filter"), patch)
+        self.config.update({"ai_wd_noise_filter": merged})
+        return merged
+
+    def list_library_wd_tags(
+        self,
+        *,
+        min_score: float | None = None,
+        limit: int = 600,
+    ) -> dict[str, Any]:
+        try:
+            default_sc = float(self.config.get("ai_wd_threshold", 0.35))
+        except Exception:
+            default_sc = 0.35
+        thr = max(0.05, min(0.95, float(min_score) if min_score is not None else default_sc))
+        max_items = max(20, min(1200, int(limit)))
+
+        with self.db.read() as conn:
+            rows = conn.execute(
+                "SELECT wd_tags_json FROM media_items WHERE wd_tags_json IS NOT NULL"
+            ).fetchall()
+
+        counts: Counter[str] = Counter()
+        scanned_images = 0
+        for row in rows:
+            raw = row["wd_tags_json"]
+            if not raw:
+                continue
+            try:
+                wd_obj = json.loads(raw)
+            except Exception:
+                continue
+            scanned_images += 1
+            scores = extract_tag_scores_map(wd_obj)
+            for tag_name, sc in scores.items():
+                if sc >= thr:
+                    counts[tag_name] += 1
+
+        noise_filter = self.get_noise_filter()
+        ignored_set = set(noise_filter.get("ignored_tags") or [])
+        ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:max_items]
+        tags = [
+            {
+                "tag": tag_name,
+                "count": int(cnt),
+                "ignored": is_wd_tag_ignored(tag_name, noise_filter, ignored_set=ignored_set),
+            }
+            for tag_name, cnt in ranked
+        ]
+        return {
+            "scanned_images": scanned_images,
+            "min_score": round(thr, 2),
+            "total_unique": len(counts),
+            "tags": tags,
+        }
+
+    def _store_max_tags(self) -> int:
+        info = self.wd_tagger.get_active_engine_info()
+        return _CAMIE_STORE_MAX_TAGS if info.get("arch") == "camie_v2" else _WD_STORE_MAX_TAGS
+
+    def _collect_watch_tags(self) -> set[str]:
+        # 收集現有規則／邏輯門已選用的 general 詞條，掃描時強制寫入其真實分數以利低門檻檢視
+        watch: set[str] = set()
+        with self.db.read() as conn:
+            t_rows = conn.execute("SELECT wd_rule_json FROM tags WHERE id != ?", (UNTAGGED_ID,)).fetchall()
+            logic_svc = self.logic_svc if self.logic_svc is not None else getattr(self.media, "logic_svc", None)
+            logic_rules = logic_svc.list_rules_with_conn(conn, only_enabled=True) if logic_svc is not None else []
+        for r in t_rows:
+            try:
+                rule = json.loads(r["wd_rule_json"] or "{}")
+            except Exception:
+                continue
+            if not isinstance(rule, dict):
+                continue
+            for key in ("must", "any", "not"):
+                for tok in (rule.get(key) or []):
+                    low = str(tok or "").strip().casefold()
+                    if low and not low.startswith(("char:", "rating:")):
+                        watch.add(low)
+        for lr in logic_rules:
+            for key in ("wd_must", "wd_any", "wd_not"):
+                for tok in (lr.get(key) or []):
+                    low = str(tok or "").strip().casefold()
+                    if low and not low.startswith(("char:", "rating:")):
+                        watch.add(low)
+        return watch
 
     def extract_single_media(
         self,
@@ -130,9 +232,10 @@ class WDRuleEngine:
         res = self.wd_tagger.analyze_path(
             abs_path,
             "image",
-            max_tags=_WD_STORE_MAX_TAGS,
+            max_tags=self._store_max_tags(),
             threshold_override=_WD_STORE_THRESHOLD,
             ignore_enabled_flag=ignore_enabled_flag,
+            watch_tags=self._collect_watch_tags(),
         )
         if not isinstance(res, dict):
             return None
@@ -151,6 +254,7 @@ class WDRuleEngine:
         *,
         force: bool = False,
         media_ids: list[str] | None = None,
+        tag_id: str | None = None,
         auto_apply_rules: bool = False,
         apply_media_ids: list[str] | None = None,
         apply_tag_ids: list[str] | None = None,
@@ -196,6 +300,28 @@ class WDRuleEngine:
                                 """,
                                 tuple(clean),
                             ).fetchall()
+                    elif tag_id:
+                        clean_tid = str(tag_id).strip()
+                        if force:
+                            rows = conn.execute(
+                                """
+                                SELECT m.id, m.rel_path FROM media_items m
+                                JOIN media_tags mt ON mt.media_id = m.id
+                                WHERE mt.tag_id = ? AND m.kind = 'image' AND LOWER(m.ext) != '.gif'
+                                ORDER BY m.mtime DESC
+                                """,
+                                (clean_tid,),
+                            ).fetchall()
+                        else:
+                            rows = conn.execute(
+                                """
+                                SELECT m.id, m.rel_path FROM media_items m
+                                JOIN media_tags mt ON mt.media_id = m.id
+                                WHERE mt.tag_id = ? AND m.kind = 'image' AND LOWER(m.ext) != '.gif' AND m.wd_tags_json IS NULL
+                                ORDER BY m.mtime DESC
+                                """,
+                                (clean_tid,),
+                            ).fetchall()
                     elif force:
                         rows = conn.execute(
                             """
@@ -222,8 +348,13 @@ class WDRuleEngine:
 
                 extracted = 0
                 errors = 0
+                skipped_deleted = 0
                 pending_writes: list[tuple[str, float, str]] = []
                 media_root = self.config.media_root
+
+                def _is_still_in_db(media_id: str) -> bool:
+                    with self.db.read() as c:
+                        return c.execute("SELECT 1 FROM media_items WHERE id = ?", (media_id,)).fetchone() is not None
 
                 def _flush() -> None:
                     if not pending_writes:
@@ -235,26 +366,34 @@ class WDRuleEngine:
                         )
                     pending_writes.clear()
 
+                max_tags_cap = self._store_max_tags()
+                watch_tags = self._collect_watch_tags()
                 for idx, r in enumerate(rows, start=1):
                     if self._cancel_event.is_set():
                         break
                     mid = str(r["id"])
                     abs_path = (media_root / r["rel_path"]).resolve()
                     if not abs_path.is_file():
-                        errors += 1
+                        if _is_still_in_db(mid):
+                            errors += 1
+                        else:
+                            skipped_deleted += 1
                     else:
                         res = self.wd_tagger.analyze_path(
                             abs_path,
                             "image",
-                            max_tags=_WD_STORE_MAX_TAGS,
+                            max_tags=max_tags_cap,
                             threshold_override=_WD_STORE_THRESHOLD,
                             ignore_enabled_flag=True,
+                            watch_tags=watch_tags,
                         )
                         if isinstance(res, dict):
                             pending_writes.append((json.dumps(res, ensure_ascii=False), time.time(), mid))
                             extracted += 1
-                        else:
+                        elif _is_still_in_db(mid):
                             errors += 1
+                        else:
+                            skipped_deleted += 1
 
                     if len(pending_writes) >= _WD_BATCH_COMMIT_SIZE:
                         _flush()
@@ -289,11 +428,14 @@ class WDRuleEngine:
                     if cancelled
                     else (
                         f"已完成萃取 {extracted} 張圖片特徵詞條"
+                        + (f"（略過已刪 {skipped_deleted}）" if skipped_deleted else "")
                         + (f"（失敗 {errors}）" if errors else "")
                         + applied_note
                     )
                 )
                 with self._lock:
+                    if not cancelled:
+                        self.job_state["current"] = total
                     self.job_state["last_summary"] = summary
             except Exception as exc:
                 with self._lock:
@@ -406,75 +548,6 @@ class WDRuleEngine:
             "status": self.get_status(),
         }
 
-    def extract_and_apply_for_new_media(self, media_ids: list[str]) -> dict[str, Any]:
-        """新圖入庫快速萃取 WD 詞條並合併單次交易貼標，減少重複寫盤。"""
-        clean_ids = list(dict.fromkeys(str(m).strip() for m in (media_ids or []) if str(m).strip()))
-        if not clean_ids or not self.wd_tagger.enabled or not self.wd_tagger.is_ready():
-            return {"extracted": 0, "updated_media": 0, "added_links": 0}
-
-        with self.db.read() as conn:
-            ph = ",".join("?" for _ in clean_ids)
-            rows = conn.execute(
-                f"SELECT id, rel_path, kind, ext, wd_tags_json FROM media_items WHERE id IN ({ph})",
-                tuple(clean_ids),
-            ).fetchall()
-        row_map = {str(r["id"]): r for r in rows}
-
-        extracted = 0
-        now = time.time()
-        media_root = self.config.media_root
-        wd_writes: list[tuple[str, float, str]] = []
-        preloaded_scores: dict[str, dict[str, float]] = {}
-
-        for mid in clean_ids:
-            row = row_map.get(mid)
-            if not row or row["kind"] != "image" or str(row["ext"] or "").lower() == ".gif":
-                continue
-            wd_obj: dict[str, Any] | None = None
-            if row["wd_tags_json"]:
-                try:
-                    cached = json.loads(row["wd_tags_json"])
-                    if isinstance(cached, dict) and (cached.get("scored_tags") or cached.get("general_tags")):
-                        wd_obj = cached
-                except Exception:
-                    wd_obj = None
-            if wd_obj is None:
-                abs_path = (media_root / row["rel_path"]).resolve()
-                if not abs_path.is_file():
-                    continue
-                res = self.wd_tagger.analyze_path(
-                    abs_path,
-                    "image",
-                    max_tags=_WD_STORE_MAX_TAGS,
-                    threshold_override=_WD_STORE_THRESHOLD,
-                    ignore_enabled_flag=False,
-                )
-                if not isinstance(res, dict):
-                    continue
-                wd_obj = res
-                wd_writes.append((json.dumps(res, ensure_ascii=False), now, mid))
-
-            extracted += 1
-            sc_map = extract_tag_scores_map(wd_obj)
-            if sc_map:
-                preloaded_scores[mid] = sc_map
-
-        if extracted == 0:
-            return {"extracted": 0, "updated_media": 0, "added_links": 0}
-
-        res = self._apply_wd_rules_impl(
-            media_ids=clean_ids,
-            only_untagged=False,
-            dry_run=False,
-            preloaded_scores=preloaded_scores,
-            extra_wd_writes=wd_writes,
-        )
-        return {
-            "extracted": extracted,
-            "updated_media": res.get("updated_media", 0),
-            "added_links": res.get("added_links", 0),
-        }
-
     def get_media_wd_tags(self, media_id: str) -> dict[str, Any]:
         with self.db.read() as conn:
             row = conn.execute(
@@ -493,13 +566,23 @@ class WDRuleEngine:
                 parsed = {}
         scores = extract_tag_scores_map(parsed)
         ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+        noise_filter = self.get_noise_filter()
+        ignored_set = frozenset(noise_filter.get("ignored_tags") or [])
         return {
             "media_id": media_id,
             "scanned": bool(parsed),
+            "engine": str(parsed.get("engine") or ("wd_v3" if parsed else "")),
             "wd_scanned_at": row["wd_scanned_at"],
             "rating": parsed.get("rating", ""),
             "characters": parsed.get("characters", []),
-            "tags": [{"tag": k, "score": round(v, 3)} for k, v in ranked],
+            "tags": [
+                {
+                    "tag": k,
+                    "score": round(v, 3),
+                    "ignored": is_wd_tag_ignored(k, noise_filter, ignored_set=ignored_set),
+                }
+                for k, v in ranked
+            ],
         }
 
     def update_tag_wd_rule(self, tag_id: str, rule_payload: dict[str, Any]) -> dict[str, Any]:
@@ -580,7 +663,7 @@ class WDRuleEngine:
             saved_rule = normalize_wd_rule(json.loads(tag_row["wd_rule_json"] or "{}"))
         except Exception:
             saved_rule = normalize_wd_rule({})
-        eff_min = round(max(0.20, min(0.85, float(min_score if min_score is not None else saved_rule["min_score"]))), 2)
+        eff_min = round(max(0.05, min(0.85, float(min_score if min_score is not None else saved_rule["min_score"]))), 2)
 
         scores_by_mid, total_static, _skip_ids = self._load_scanned_library_scores()
         tag_all_ids = {str(r["media_id"]) for r in tag_media_rows}
@@ -607,10 +690,18 @@ class WDRuleEngine:
         must_set = set(saved_rule["must"])
         any_set = set(saved_rule["any"])
         not_set = set(saved_rule["not"])
+        noise_filter = self.get_noise_filter()
+        ignored_set = frozenset(noise_filter.get("ignored_tags") or [])
+        filtered_out_count = 0
         all_candidates = set(in_counts.keys()) | must_set | any_set | not_set
 
         features: list[dict[str, Any]] = []
         for feat in all_candidates:
+            role = "must" if feat in must_set else ("any" if feat in any_set else ("not" if feat in not_set else ""))
+            # 已選入目前規則的詞條永遠保留顯示，其餘依全域降噪過濾，讓低頻特徵詞往前浮出 Top limit
+            if not role and is_wd_tag_ignored(feat, noise_filter, ignored_set=ignored_set):
+                filtered_out_count += 1
+                continue
             ic = in_counts.get(feat, 0)
             oc = out_counts.get(feat, 0)
             in_rate = (ic / float(in_total)) if in_total > 0 else 0.0
@@ -618,7 +709,6 @@ class WDRuleEngine:
             diff = in_rate - out_rate
             lift = in_rate / max(out_rate, 0.008)
             avg_sc = (in_score_sums[feat] / float(ic)) if ic > 0 else 0.0
-            role = "must" if feat in must_set else ("any" if feat in any_set else ("not" if feat in not_set else ""))
             features.append(
                 {
                     "tag": feat,
@@ -650,6 +740,8 @@ class WDRuleEngine:
             "tag_scanned_images": in_total,
             "out_scanned_images": out_total,
             "wd_rule": saved_rule,
+            "noise_filter": noise_filter,
+            "filtered_out_count": filtered_out_count,
             "features": features,
         }
 
@@ -681,10 +773,12 @@ class WDRuleEngine:
             }
 
         scores_by_mid, _total_static, skip_ids = self._load_scanned_library_scores()
+        sample_cap = max(1, min(48, int(preview_limit)))
         in_total = 0
         in_matched = 0
         new_matches: list[dict[str, Any]] = []
         missed_samples: list[dict[str, Any]] = []
+        missed_media_ids: list[str] = []
         skipped_shield = 0
 
         # 統計新命中圖的高頻詞 vs 標籤內圖，用來自動推薦可能的「誤判排除詞」
@@ -704,11 +798,13 @@ class WDRuleEngine:
             if is_in:
                 if hit:
                     in_matched += 1
-                elif len(missed_samples) < 12:
-                    top_t = [k for k, v in sorted(sc_map.items(), key=lambda kv: -kv[1]) if v >= min_sc][:10]
-                    missed_samples.append(
-                        {"media_id": mid, "thumb_url": f"/api/media/{mid}/thumb", "top_tags": top_t}
-                    )
+                else:
+                    missed_media_ids.append(mid)
+                    if len(missed_samples) < sample_cap:
+                        top_t = [k for k, v in sorted(sc_map.items(), key=lambda kv: -kv[1]) if v >= min_sc][:10]
+                        missed_samples.append(
+                            {"media_id": mid, "thumb_url": f"/api/media/{mid}/thumb", "top_tags": top_t}
+                        )
             elif hit:
                 if mid in skip_ids:
                     skipped_shield += 1
@@ -734,8 +830,12 @@ class WDRuleEngine:
         n_new = len(new_matches)
         if n_new > 0:
             rule_used = set(norm["must"]) | set(norm["any"]) | set(norm["not"])
+            noise_filter = self.get_noise_filter()
+            ignored_set = frozenset(noise_filter.get("ignored_tags") or [])
             for f, cnt in new_match_feat_counts.items():
                 if f in rule_used or cnt < max(1, int(n_new * 0.25)):
+                    continue
+                if is_wd_tag_ignored(f, noise_filter, ignored_set=ignored_set):
                     continue
                 new_r = cnt / float(n_new)
                 in_r = (in_feat_counts.get(f, 0) / float(in_total)) if in_total > 0 else 0.0
@@ -759,8 +859,9 @@ class WDRuleEngine:
             "in_tag_recall": round((in_matched / float(in_total)), 4) if in_total > 0 else 0.0,
             "new_match_count": n_new,
             "skipped_shield_count": skipped_shield,
-            "new_match_samples": new_matches[: max(1, min(48, int(preview_limit)))],
+            "new_match_samples": new_matches[:sample_cap],
             "missed_samples": missed_samples,
+            "missed_media_ids": missed_media_ids,
             "exclude_hints": exclude_hints[:12],
         }
 
@@ -793,7 +894,7 @@ class WDRuleEngine:
         with self.db.read() as conn:
             t_rows = conn.execute(
                 """
-                SELECT id, name, ai_enabled, ai_skip_media, ai_group, ai_mutually_exclusive, wd_rule_json
+                SELECT id, name, ai_enabled, ai_skip_media, wd_rule_json
                 FROM tags
                 WHERE id != ?
                 """,
@@ -823,8 +924,6 @@ class WDRuleEngine:
                 {
                     "id": tid,
                     "name": name,
-                    "ai_group": str(r["ai_group"] or "").strip(),
-                    "ai_mutually_exclusive": int(r["ai_mutually_exclusive"] or 0),
                     "wd_rule": rule,
                 }
             )
@@ -883,7 +982,6 @@ class WDRuleEngine:
             logic_rules = logic_svc.list_rules_with_conn(conn, only_enabled=True) if logic_svc is not None else []
             tag_lookup = logic_svc.load_tag_lookup(conn) if (logic_svc is not None and logic_rules) else {}
 
-        tag_meta_map = {t["id"]: t for t in active_tags}
         now = time.time()
         to_insert: list[tuple[str, str, float, float, str, float]] = []
         to_remove: list[tuple[str, str]] = []
@@ -898,37 +996,18 @@ class WDRuleEngine:
             sc_map = scores_by_mid[mid]
             rej_set = rejections.get(mid, set())
 
-            scored: dict[str, tuple[float, str, str]] = {}
+            new_ai: dict[str, tuple[float, str, str]] = {}
             for t in active_tags:
                 tid = t["id"]
-                if tid in rej_set:
+                if tid in rej_set or cur_map.get(tid) == "manual":
                     continue
                 hit, conf, matched_feats = evaluate_wd_rule(sc_map, t["wd_rule"])
                 if hit:
-                    scored[tid] = (conf, t["name"], f"純碼特徵命中：{', '.join(matched_feats[:6])}")
+                    new_ai[tid] = (conf, t["name"], f"純碼特徵命中：{', '.join(matched_feats[:6])}")
 
-            # 同互斥群組僅留把握度最高 1 標
-            best_group: dict[str, tuple[str, float]] = {}
-            for tid, (conf, _nm, _ev) in scored.items():
-                tm = tag_meta_map[tid]
-                if tm["ai_mutually_exclusive"] == 1 and tm["ai_group"]:
-                    prev = best_group.get(tm["ai_group"])
-                    if prev is None or conf > prev[1]:
-                        best_group[tm["ai_group"]] = (tid, conf)
-
-            new_ai: dict[str, tuple[float, str, str]] = {}
-            for tid, val in scored.items():
-                tm = tag_meta_map[tid]
-                if tm["ai_mutually_exclusive"] == 1 and tm["ai_group"]:
-                    if best_group.get(tm["ai_group"], (tid, 0.0))[0] != tid:
-                        continue
-                if cur_map.get(tid) == "manual":
-                    continue
-                new_ai[tid] = val
-
-            # 套用標籤邏輯門（保護既有手動標與格式標）
+            # 套用標籤邏輯門（保護既有手動標與格式標；若邏輯門含 WD 詞條條件亦直接評估）
             removed_ai_ids: set[str] = set()
-            if logic_svc is not None and logic_rules and new_ai:
+            if logic_svc is not None and logic_rules and (new_ai or rules_use_wd(logic_rules)):
                 protected_ids = {tid for tid, info in tag_lookup.items() if info["is_format_tag"]} | {
                     tid for tid, src in cur_map.items() if src != "ai"
                 }
@@ -945,6 +1024,7 @@ class WDRuleEngine:
                     source_map=src_map,
                     confidence_map=conf_map,
                     protected_ids=protected_ids,
+                    wd_scores=sc_map,
                 )
                 final_ids = ev_logic["final_ids"]
                 new_ai = {tid: val for tid, val in new_ai.items() if tid in final_ids}

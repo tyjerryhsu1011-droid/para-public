@@ -7,8 +7,6 @@ from app.schemas.models import (
     ChangePasswordBody,
     NativeUnlockBody,
     PairCompleteBody,
-    PasskeyLoginVerifyBody,
-    PasskeyRegisterVerifyBody,
     PasswordBody,
 )
 
@@ -19,7 +17,6 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 def auth_status(request: Request):
     security = get_security(request)
     cfg = get_config(request)
-    _, rp_id = security.get_origin_and_rp(request)
     is_local = security.is_local_request(request)
     paired = security.is_device_trusted(request)
     sess = security.get_active_session(request, touch=False)
@@ -29,8 +26,6 @@ def auth_status(request: Request):
         "manual_lock_only": is_local,
         "device_paired": paired,
         "authenticated": sess is not None,
-        "has_passkey": security.has_passkeys_for_rp(rp_id),
-        "can_use_passkey": security.can_use_passkey(request),
         "idle_lock_seconds": int(cfg.get("idle_lock_seconds", 300)),
         "serving_paused": cfg.serving_paused,
         "tailscale_origin": cfg.get("tailscale_origin", ""),
@@ -124,42 +119,4 @@ def auth_list_devices(request: Request):
 def auth_revoke_device(device_id: str, request: Request):
     if not get_security(request).revoke_device(device_id):
         raise HTTPException(status_code=404, detail="找不到此裝置")
-    return {"ok": True}
-
-
-@router.post("/passkey/register/options", dependencies=[Depends(require_auth)])
-def passkey_reg_options(request: Request):
-    return get_security(request).begin_passkey_registration(request)
-
-
-@router.post("/passkey/register/verify", dependencies=[Depends(require_auth)])
-def passkey_reg_verify(body: PasskeyRegisterVerifyBody, request: Request):
-    return get_security(request).finish_passkey_registration(body.challenge_key, body.credential, body.name)
-
-
-@router.post("/passkey/login/options")
-def passkey_login_options(request: Request):
-    security = get_security(request)
-    if not security.is_device_trusted(request):
-        raise HTTPException(status_code=403, detail="裝置尚未配對")
-    return security.begin_passkey_login(request)
-
-
-@router.post("/passkey/login/verify")
-def passkey_login_verify(body: PasskeyLoginVerifyBody, request: Request, response: Response):
-    security = get_security(request)
-    if not security.is_device_trusted(request):
-        raise HTTPException(status_code=403, detail="裝置尚未配對")
-    return security.finish_passkey_login(request, response, body.challenge_key, body.credential)
-
-
-@router.get("/passkeys", dependencies=[Depends(require_auth)])
-def list_passkeys(request: Request):
-    return {"passkeys": get_security(request).list_passkeys()}
-
-
-@router.delete("/passkeys/{passkey_id}", dependencies=[Depends(require_auth)])
-def delete_passkey(passkey_id: str, request: Request):
-    if not get_security(request).delete_passkey(passkey_id):
-        raise HTTPException(status_code=404, detail="找不到此生物辨識金鑰")
     return {"ok": True}

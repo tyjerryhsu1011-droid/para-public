@@ -2,49 +2,6 @@
 
 import { api, armFilePickerSuppression, escapeHtml, UNTAGGED_ID } from '../api.js';
 
-export function openPickTagForPromptModal({
-  replyText,
-  tags,
-  submodalRoot,
-  openSubmodalOverlay,
-  closeSubmodal,
-  openTagPromptWithDraft,
-  toast,
-  icons,
-}) {
-  const list = Array.isArray(tags) ? tags : [];
-  if (list.length === 0) {
-    toast('尚無標籤', true);
-    return;
-  }
-  const cleanDraft = String(replyText || '').replace(/\*\*/g, '').replace(/`/g, '').trim().slice(0, 800);
-  openSubmodalOverlay(`
-    <div class="sheet">
-      <div class="sheet-header">
-        <h2 class="sheet-title">選擇標籤</h2>
-        <button type="button" class="icon-btn" id="aic-pick-close" aria-label="關閉">${icons.close}</button>
-      </div>
-      <div class="sheet-body">
-        <div class="tag-chip-grid">
-          ${list.map((t) => `
-            <button type="button" class="tag-chip" data-pick-tag="${escapeHtml(t.id)}">
-              <span>${escapeHtml(t.name)}</span>
-              ${t.has_prompt || t.ai_prompt ? '<span class="cat-ai-badge">AI</span>' : ''}
-            </button>
-          `).join('')}
-        </div>
-      </div>
-    </div>
-  `);
-  submodalRoot.querySelector('#aic-pick-close')?.addEventListener('click', closeSubmodal);
-  submodalRoot.querySelectorAll('[data-pick-tag]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tag = list.find((t) => t.id === btn.dataset.pickTag);
-      if (tag) openTagPromptWithDraft(tag, cleanDraft);
-    });
-  });
-}
-
 export function openLibraryMediaPickerModal({
   tags,
   fileInputEl,
@@ -64,6 +21,14 @@ export function openLibraryMediaPickerModal({
   let tagQuery = '';
   let loadedItems = [];
   let reqSeq = 0;
+  let gridObserver = null;
+
+  const disconnectGridObserver = () => {
+    if (gridObserver) {
+      gridObserver.disconnect();
+      gridObserver = null;
+    }
+  };
 
   openSubmodalOverlay(`
     <div class="sheet aic-picker-sheet">
@@ -96,8 +61,12 @@ export function openLibraryMediaPickerModal({
   const matchBtn = submodalRoot.querySelector('#aic-pick-match');
   const tagQEl = submodalRoot.querySelector('#aic-pick-tag-q');
 
-  submodalRoot.querySelector('#aic-pick-lib-close')?.addEventListener('click', closeSubmodal);
+  submodalRoot.querySelector('#aic-pick-lib-close')?.addEventListener('click', () => {
+    disconnectGridObserver();
+    closeSubmodal();
+  });
   submodalRoot.querySelector('#aic-pick-upload')?.addEventListener('click', () => {
+    disconnectGridObserver();
     closeSubmodal();
     if (fileInputEl) {
       armFilePickerSuppression(fileInputEl);
@@ -149,6 +118,7 @@ export function openLibraryMediaPickerModal({
 
   const loadGrid = async () => {
     const seq = ++reqSeq;
+    disconnectGridObserver();
     const host = submodalRoot.querySelector('#aic-picker-grid-host');
     if (!host) return;
     host.innerHTML = '<div class="form-hint st-text-center" style="padding:28px 0">載入中…</div>';
@@ -160,40 +130,77 @@ export function openLibraryMediaPickerModal({
         sort: activeSort,
         seed: activeSort === 'random' ? Math.floor(Math.random() * 2147483646) + 1 : null,
       });
-      if (seq !== reqSeq) return;
-      loadedItems = (res.items || []).slice(0, 96);
+      if (seq !== reqSeq || !host.isConnected) return;
+      loadedItems = Array.isArray(res.items) ? res.items : [];
       if (loadedItems.length === 0) {
         host.innerHTML = '<div class="form-hint st-text-center" style="padding:28px 0">無符合項目</div>';
         return;
       }
-      host.innerHTML = `
-        <div class="aic-picker-grid">
-          ${loadedItems.map((it) => `
-            <button type="button" class="aic-pick-tile" data-pick-media-id="${escapeHtml(it.id)}" aria-label="選擇">
-              <img data-private="1" data-src="${escapeHtml(it.thumb_url)}" alt="" loading="lazy">
-              ${it.kind === 'video' ? '<span class="aic-pick-badge">片</span>' : ''}
-            </button>
-          `).join('')}
-        </div>
-      `;
-      if (typeof observeThumbImages === 'function') {
-        observeThumbImages(host);
-      } else if (typeof fetchPrivateThumb === 'function') {
-        host.querySelectorAll('img[data-src]').forEach(async (img) => {
-          try {
-            const u = await fetchPrivateThumb(img.dataset.src);
-            if (u && img.isConnected) img.src = u;
-          } catch { /* 忽略 */ }
-        });
-      }
-      host.querySelectorAll('[data-pick-media-id]').forEach((tile) => {
-        tile.addEventListener('click', async () => {
-          const picked = loadedItems.find((x) => x.id === tile.dataset.pickMediaId);
-          if (!picked) return;
-          closeSubmodal();
-          await onPickMedia?.(picked);
-        });
+
+      const itemById = new Map(loadedItems.map((it) => [it.id, it]));
+      host.innerHTML = '<div class="aic-picker-grid"></div>';
+      const gridEl = host.querySelector('.aic-picker-grid');
+      const sentinel = document.createElement('div');
+      sentinel.className = 'cover-picker-sentinel';
+      host.appendChild(sentinel);
+
+      const CHUNK = 120;
+      let rendered = 0;
+
+      const appendNext = () => {
+        if (seq !== reqSeq || !host.isConnected || rendered >= loadedItems.length) {
+          sentinel.remove();
+          disconnectGridObserver();
+          return;
+        }
+        const slice = loadedItems.slice(rendered, rendered + CHUNK);
+        rendered += slice.length;
+        const tpl = document.createElement('template');
+        tpl.innerHTML = slice.map((it) => `
+          <button type="button" class="aic-pick-tile" data-pick-media-id="${escapeHtml(it.id)}" aria-label="選擇">
+            <img data-private="1" data-src="${escapeHtml(it.thumb_url)}" alt="" decoding="async">
+            ${it.kind === 'video' ? '<span class="aic-pick-badge">片</span>' : ''}
+          </button>
+        `).join('');
+        const nodes = [...tpl.content.children];
+        gridEl.appendChild(tpl.content);
+        if (typeof observeThumbImages === 'function') {
+          for (const el of nodes) observeThumbImages(el);
+        } else if (typeof fetchPrivateThumb === 'function') {
+          for (const el of nodes) {
+            const img = el.querySelector('img[data-src]');
+            if (!img) continue;
+            fetchPrivateThumb(img.dataset.src).then((u) => {
+              if (u && img.isConnected) img.src = u;
+            }).catch(() => {});
+          }
+        }
+        if (rendered >= loadedItems.length) {
+          sentinel.remove();
+          disconnectGridObserver();
+        }
+      };
+
+      gridEl.addEventListener('click', async (e) => {
+        const tile = e.target.closest('[data-pick-media-id]');
+        if (!tile || !gridEl.contains(tile)) return;
+        const picked = itemById.get(tile.dataset.pickMediaId);
+        if (!picked) return;
+        disconnectGridObserver();
+        closeSubmodal();
+        await onPickMedia?.(picked);
       });
+
+      appendNext();
+      if (rendered < loadedItems.length) {
+        gridObserver = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((en) => en.isIntersecting)) appendNext();
+          },
+          { rootMargin: '360px 0px' },
+        );
+        gridObserver.observe(sentinel);
+      }
     } catch (err) {
       if (seq !== reqSeq) return;
       host.innerHTML = `<div class="form-error">${escapeHtml(err.detail || '讀取失敗')}</div>`;

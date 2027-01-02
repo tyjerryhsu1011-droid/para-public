@@ -18,7 +18,9 @@ from app.schemas.models import (
     BatchThumbsBody,
     DeleteMediaBody,
     ItemTagsBody,
+    MediaNoteBody,
     PatchItemTagsBody,
+    ResolveDuplicatesBody,
 )
 
 router = APIRouter(prefix="/api/media", tags=["media"], dependencies=[Depends(require_auth)])
@@ -122,11 +124,14 @@ async def query_media(
     type: str = Query("all"),
     ai_filter: str = Query("all"),
     exclude_tags: str = Query(""),
+    wd_tags: str = Query(""),
+    wd_min_score: float | None = Query(None),
     seed: int | None = Query(None),
     refresh: bool = Query(False),
 ):
     tag_ids = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
     ex_ids = [t.strip() for t in exclude_tags.split(",") if t.strip()] if exclude_tags else []
+    wd_list = [t.strip() for t in wd_tags.split(",") if t.strip()] if wd_tags else []
     return await asyncio.to_thread(
         get_media(request).query_media,
         tag_ids=tag_ids,
@@ -136,6 +141,8 @@ async def query_media(
         media_type=type,
         ai_filter=ai_filter,
         exclude_tag_ids=ex_ids,
+        wd_tags=wd_list,
+        wd_min_score=wd_min_score,
         seed=seed,
         force_sync=refresh,
     )
@@ -146,6 +153,21 @@ async def get_media_by_ids(request: Request, ids: str = Query("")):
     media_ids = [x.strip() for x in ids.split(",") if x.strip()][:100]
     items = await asyncio.to_thread(get_media(request).get_items_by_ids, media_ids)
     return {"items": items}
+
+
+@router.get("/duplicates")
+async def get_exact_duplicates(request: Request):
+    return await asyncio.to_thread(get_media(request).scan_exact_duplicates)
+
+
+@router.post("/duplicates/resolve")
+async def post_resolve_duplicates(body: ResolveDuplicatesBody, request: Request):
+    groups_payload = [g.model_dump() for g in body.groups]
+    return await asyncio.to_thread(
+        get_media(request).resolve_duplicates,
+        groups_payload,
+        merge_tags=body.merge_tags,
+    )
 
 
 @router.put("/{media_id}/tags")
@@ -236,6 +258,14 @@ async def get_media_file(media_id: str, request: Request):
     if not rec:
         raise HTTPException(status_code=404, detail="Not found")
     return await _range_file_response(rec["abs_path"], request)
+
+
+@router.patch("/{media_id}/note")
+def patch_media_note(media_id: str, body: MediaNoteBody, request: Request):
+    try:
+        return get_media(request).update_media_note(media_id, body.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/{media_id}/view")

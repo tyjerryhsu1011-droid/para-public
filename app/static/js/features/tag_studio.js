@@ -2,43 +2,30 @@
 
 import { api, escapeHtml } from '../api.js';
 import { dom } from '../core/dom.js';
-import { confirmDanger, openModal } from '../core/modal_manager.js';
+import { closeSubmodal, confirmDanger, openModal } from '../core/modal_manager.js';
 import { applyTagsPayload, events, findTagById, state } from '../core/store.js';
 import { icon, ICONS } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
 import { openLogicRulesSheet } from './logic_rules_sheet.js';
 import {
-  openCleanupSubmodal as showCleanupSubmodal,
   openMergeSubmodal as showMergeSubmodal,
   openQuickCreateSubmodal as showQuickCreateSubmodal,
-  openSamplesPickerSubmodal as showSamplesPickerSubmodal,
 } from './tag_studio_modals.js';
 import { renderStudioDetail } from './tag_studio/studio_detail.js';
 import { renderStudioBanner, renderStudioList, renderWdHeaderAndProgress } from './tag_studio/studio_list.js';
 import {
-  getActiveStudioTask,
   getFilteredTags,
-  getMountedStudio,
-  getRunningTagStudioTaskInfo,
   getStatsCounts,
   getTagStudioBadgeState,
-  hasRunningTagStudioTask,
   normalizeFilterMode,
   notifyStudioState,
   reloadTagsFromServer,
-  resetTagStudioSessions,
-  setMountedStudio,
   setTagStudioStateChangeHandler,
-  stopActiveTagStudioTask,
 } from './tag_studio/studio_state.js';
 
 export {
-  getRunningTagStudioTaskInfo,
   getTagStudioBadgeState,
-  hasRunningTagStudioTask,
-  resetTagStudioSessions,
   setTagStudioStateChangeHandler,
-  stopActiveTagStudioTask,
 };
 
 export async function openTagStudio({
@@ -47,11 +34,8 @@ export async function openTagStudio({
   initialTab = 'wd',
   onOpenCover,
   onOpenTriageForTagAi,
-  onOpenAiChat,
-  bumpActivity,
   getExternalBusyTask,
 } = {}) {
-  const studioOpts = { onOpenCover, onOpenTriageForTagAi, onOpenAiChat, bumpActivity, getExternalBusyTask };
   let wdStatus = null;
   try {
     const [fresh, wd] = await Promise.all([
@@ -65,12 +49,8 @@ export async function openTagStudio({
   let filterMode = normalizeFilterMode(initialFilter);
   let sortMode = 'pinned'; // 'pinned' | 'count_desc' | 'ai_desc' | 'name_asc'
   let keyword = '';
-  const curTask = getActiveStudioTask();
-  const autoResumeTagId = !initialTagId && curTask?.tagId && findTagById(curTask.tagId)
-    ? curTask.tagId
-    : null;
-  let activeTagId = initialTagId || autoResumeTagId || null;
-  let mobileView = (initialTagId || autoResumeTagId) ? 'detail' : 'list';
+  let activeTagId = initialTagId || null;
+  let mobileView = initialTagId ? 'detail' : 'list';
   let detailTab = initialTab === 'prompt' ? 'prompt' : 'wd';
   let activeWdPanel = null;
   let wdPollTimer = null;
@@ -123,12 +103,7 @@ export async function openTagStudio({
   }
 
   function renderBanner() {
-    renderStudioBanner({
-      activeTagId,
-      mobileView,
-      getExternalBusyTask,
-      onJumpToTag: (tid) => getMountedStudio()?.jumpToTag?.(tid),
-    });
+    renderStudioBanner({ getExternalBusyTask });
   }
 
   function renderList() {
@@ -181,20 +156,7 @@ export async function openTagStudio({
           renderShell();
         },
       }),
-      onOpenSamplesPicker: (t) => showSamplesPickerSubmodal(t, {
-        onSaved: () => {
-          renderList();
-          renderDetail();
-        },
-      }),
-      onOpenCleanup: () => showCleanupSubmodal({
-        onReload: async () => {
-          await refreshTagsAndWd();
-          renderShell();
-        },
-      }),
       onOpenTriageForTagAi,
-      onOpenAiChat,
       onReloadShell: async () => {
         await refreshTagsAndWd();
         renderShell();
@@ -203,20 +165,14 @@ export async function openTagStudio({
       onRefreshList: renderList,
       onRefreshDetail: renderDetail,
       onWdStatusChange: (nextStatus) => {
-        if (nextStatus) wdStatus = nextStatus;
+        if (nextStatus) {
+          wdStatus = nextStatus;
+          wdWasRunning = Boolean(wdStatus.running);
+          // 單標重掃由子面板觸發，必須由外殼接手輪詢，避免切標／重繪卸載子面板後進度條永久卡死
+          if (wdStatus.running) ensureWdPolling();
+        }
         renderWdHeaderAndProgress(wdStatus);
       },
-      onReopenTag: (tid, tab) => {
-        const mounted = getMountedStudio();
-        if (mounted?.isConnected?.()) {
-          if (tab) detailTab = tab;
-          mounted.jumpToTag(tid);
-        } else {
-          openTagStudio({ ...studioOpts, initialTagId: tid, initialTab: tab || 'wd' });
-        }
-      },
-      bumpActivity,
-      getExternalBusyTask,
     });
   }
 
@@ -263,6 +219,11 @@ export async function openTagStudio({
       openLogicRulesSheet({
         useSubmodal: true,
         presetSourceTagId: activeTagId || '',
+        onOpenTagStudio: () => {
+          closeSubmodal();
+          detailTab = 'wd';
+          renderDetail();
+        },
         onChanged: () => {
           const lbl = dom.modalRoot.querySelector('#ts-logic-rules-btn span:last-child');
           if (lbl) lbl.textContent = `邏輯門${state.logicRulesCount > 0 ? ` ${state.logicRulesCount}` : ''}`;
@@ -343,25 +304,6 @@ export async function openTagStudio({
       if (!activeTagId) mobileView = 'list';
     }
 
-    const shellHandle = {
-      getActiveTagId: () => activeTagId,
-      jumpToTag: (tid) => {
-        if (!tid || !findTagById(tid)) return;
-        activeTagId = tid;
-        mobileView = 'detail';
-        dom.modalRoot.querySelector('.ts-sheet')?.classList.add('is-mobile-detail');
-        renderBanner();
-        renderList();
-        renderDetail();
-      },
-      refreshBanner: renderBanner,
-      refreshList: renderList,
-      refreshDetail: renderDetail,
-      isConnected: () => state.modalType === 'tag-studio' && Boolean(dom.modalRoot.querySelector('.ts-sheet')),
-    };
-
-    const taskNow = getActiveStudioTask();
-
     openModal(
       'tag-studio',
       `
@@ -373,7 +315,6 @@ export async function openTagStudio({
               <div class="ts-title-wrap">
                 <div class="ai-chat-title-row">
                   <h2 class="sheet-title">標籤管理</h2>
-                  <span id="ts-guard-badge" class="ai-guard-pill ${taskNow ? '' : 'hidden'}">運行中</span>
                 </div>
                 <div class="ts-subtitle">共 ${counts.all} 標 · 待審 ${state.aiPendingReviewCount}</div>
               </div>
@@ -431,22 +372,10 @@ export async function openTagStudio({
         closed = true;
         unmountWdPanel();
         stopWdPolling();
-        if (getMountedStudio() === shellHandle) setMountedStudio(null);
         notifyStudioState();
-        const runningNow = getActiveStudioTask();
-        if (runningNow) {
-          toast(`「${runningNow.tagName}」轉背景執行`);
-        }
-      },
-      {
-        preventBackdropClose: () => Boolean(getActiveStudioTask()),
-        onBackdropBlocked: () => {
-          toast('作業運行中，點右上角關閉轉背景');
-        },
       },
     );
 
-    setMountedStudio(shellHandle);
     bindHeaderEvents();
     renderWdHeaderAndProgress(wdStatus);
     renderBanner();

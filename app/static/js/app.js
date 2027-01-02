@@ -8,7 +8,7 @@ import {
 } from './api.js';
 import { createAiChatController } from './ai_chat.js';
 import { openCoverEditor } from './cover.js';
-import { dom, IS_NATIVE_APP } from './core/dom.js';
+import { dom } from './core/dom.js';
 import {
   closeModal,
   confirmDanger,
@@ -38,37 +38,24 @@ import {
 } from './core/thumb_cache.js';
 import { performUndo, pushUndo } from './core/undo_stack.js';
 import { openAddSheet } from './features/add_sheet.js';
-import { openAiCenterSheet, updateAiLiveBoxInCenter } from './features/ai_center_sheet.js';
+import { openAiCenterSheet } from './features/ai_center_sheet.js';
 import { initNavHistory } from './features/app_shell/nav_history.js';
 import { createPrivacyLockController } from './features/app_shell/privacy_lock.js';
 import { createTopbarDock } from './features/app_shell/topbar_dock.js';
-import { openPasskeyPromoSheet, renderAuthScreen } from './features/auth_view.js';
+import { renderAuthScreen } from './features/auth_view.js';
 import {
   checkClipboardQuietly,
   openDownloadsSheet,
   renderClipboardBar,
   syncDownloadStatusQuietly,
 } from './features/downloads.js';
-import {
-  closeInlineExpandOverlay,
-  getExpandBadgeState,
-  getRunningExpandSessionInfo,
-  hasRunningExpandSession,
-  isInlineExpandOpen,
-  openExpandSheet,
-  openInlineExpandOverlay,
-  resumeExpandBackgroundJobs,
-  setExpandStateChangeHandler,
-} from './features/expand_sheet.js';
 import { createGalleryView } from './features/gallery_view.js';
 import { createHomeView } from './features/home_view.js';
 import { openLogicRulesSheet } from './features/logic_rules_sheet.js';
 import { openSettingsSheet } from './features/settings_sheet.js';
 import { openBatchTagsSheet, openItemTagsSheet, openTagSearchSheet } from './features/tag_sheets.js';
 import {
-  getRunningTagStudioTaskInfo,
   getTagStudioBadgeState,
-  hasRunningTagStudioTask,
   openTagStudio,
   setTagStudioStateChangeHandler,
 } from './features/tag_studio.js';
@@ -107,10 +94,11 @@ function openCoverForTag(tag, initialItem = null, initialTimestamp = 0) {
   navHistory.scheduleHistorySync();
 }
 
-function openStudioEntry({ initialTagId = null, initialFilter = 'all' } = {}) {
+function openStudioEntry({ initialTagId = null, initialFilter = 'all', initialTab = 'wd' } = {}) {
   openTagStudio({
     initialTagId,
     initialFilter,
+    initialTab,
     onOpenCover: (t) => openCoverForTag(t),
     onOpenTriageForTagAi: (t) => startTriageForQuery({
       untagged: false,
@@ -119,9 +107,7 @@ function openStudioEntry({ initialTagId = null, initialFilter = 'all' } = {}) {
       sort: 'ai_low_conf',
       label: `抓錯標：${t.name}`,
     }),
-    onOpenAiChat: (draft) => aiChat.open({ initialDraft: draft }),
-    bumpActivity: privacyLock.bumpActivity,
-    getExternalBusyTask: () => aiChat.getStreamingSessionInfo() || getRunningExpandSessionInfo((item) => openExpandEntry(item)),
+    getExternalBusyTask: () => aiChat.getStreamingSessionInfo(),
   });
 }
 
@@ -137,16 +123,20 @@ function openSearchEntry() {
 
 function openAiCenterEntry() {
   openAiCenterSheet({
-    onOpenTagStudio: () => openStudioEntry(),
-    onOpenLogicRules: () => openLogicRulesSheet({ useSubmodal: true }),
+    onOpenTagStudio: () => openStudioEntry({ initialTab: 'wd' }),
+    onOpenLogicRules: () => openLogicRulesSheet({
+      useSubmodal: true,
+      onOpenTagStudio: () => {
+        closeModal();
+        openStudioEntry({ initialTab: 'wd' });
+      },
+    }),
     onOpenAiChat: () => aiChat.open(),
   });
 }
 
 function openSettingsEntry() {
   openSettingsSheet({
-    onOpenTagStudio: () => openStudioEntry(),
-    onOpenAiChat: () => aiChat.open(),
     onOpenAiCenter: () => {
       closeModal();
       openAiCenterEntry();
@@ -198,55 +188,6 @@ function openMediaSourceSubmodal(item) {
   });
 }
 
-function getExpandCallbacks() {
-  return {
-    onUnauthorized: () => { if (state.auth.authenticated) privacyLock.lockLocally({ notifyServer: false }); },
-    bumpActivity: privacyLock.bumpActivity,
-    getExternalBusyTask: () => aiChat.getStreamingSessionInfo() || getRunningTagStudioTaskInfo((opts) => openStudioEntry(opts)),
-    onJumpToMedia: (targetItem) => {
-      if (!targetItem) return;
-      if (viewer.isOpen() && viewer.jumpToMediaId(targetItem.id)) {
-        openInlineExpandForViewerItem(targetItem);
-      } else {
-        openExpandSheet(targetItem, getExpandCallbacks());
-      }
-    },
-  };
-}
-
-function openInlineExpandForViewerItem(item) {
-  const host = viewer.getExpandHostEl();
-  if (!host || !item) {
-    openExpandSheet(item, getExpandCallbacks());
-    return;
-  }
-  openInlineExpandOverlay(host, item, {
-    ...getExpandCallbacks(),
-    getMediaEl: () => viewer.getActiveMediaEl(),
-    onOpenChange: (isOpen) => {
-      viewer.setExpandOverlayActive(isOpen);
-      navHistory.scheduleHistorySync();
-    },
-  });
-}
-
-function toggleViewerInlineExpand(item) {
-  if (!item) return;
-  if (isInlineExpandOpen()) {
-    closeInlineExpandOverlay({ silent: false });
-    return;
-  }
-  openInlineExpandForViewerItem(item);
-}
-
-function openExpandEntry(item) {
-  if (viewer.isOpen() && viewer.getCurrentItem()?.id === item?.id) {
-    openInlineExpandForViewerItem(item);
-    return;
-  }
-  openExpandSheet(item, getExpandCallbacks());
-}
-
 function stopAiPolling() {
   if (aiPollTimer) { clearInterval(aiPollTimer); aiPollTimer = null; }
   wasAiRunning = false;
@@ -259,7 +200,6 @@ async function syncAiStatusQuietly(forcePoll = false) {
     const prevRunning = wasAiRunning;
     state.aiStatus = st;
     wasAiRunning = Boolean(st.running);
-    updateAiLiveBoxInCenter();
     topbarDock.syncWdAnalyzeIndicators();
 
     if ((st.running || forcePoll) && !aiPollTimer && st.running) {
@@ -350,7 +290,7 @@ const topbarDock = createTopbarDock({
     return {
       gen: aiChat.getSessionBadgeState(null),
       studio,
-      anyStreaming: aiChat.isAnyStreaming() || hasRunningExpandSession() || studio.streaming,
+      anyStreaming: aiChat.isAnyStreaming(),
     };
   },
 });
@@ -370,10 +310,9 @@ const privacyLock = createPrivacyLockController({
   onSyncHistory: () => navHistory.scheduleHistorySync(),
   onResumeBackgroundJobs: () => {
     aiChat.resumeBackgroundJobs();
-    resumeExpandBackgroundJobs();
   },
   onCheckClipboard: () => checkClipboardQuietly({ onPickTags: (url) => openAddSheet({ initialTab: 'url', initialUrl: url }) }),
-  isAnyAiBusy: () => aiChat.isAnyStreaming() || hasRunningExpandSession() || hasRunningTagStudioTask(),
+  isAnyAiBusy: () => aiChat.isAnyStreaming(),
   onRenderAuth: () => renderAuthScreen({ onAuthenticated: enterAuthenticatedApp, onRetry: bootstrap }),
 });
 
@@ -384,7 +323,6 @@ function syncAllAiSessionIndicators() {
   if (typeof viewer !== 'undefined') viewer.refreshAiBadges();
 }
 
-setExpandStateChangeHandler(syncAllAiSessionIndicators);
 setTagStudioStateChangeHandler(syncAllAiSessionIndicators);
 
 const aiChat = createAiChatController({
@@ -396,14 +334,9 @@ const aiChat = createAiChatController({
   getTags: () => state.tags,
   getModelName: () => state.aiStatus?.model || '',
   getAiStatus: () => state.aiStatus,
-  onSaveSystemPrompt: async (promptText, promptKey = 'chat') => {
-    if (promptKey === 'story_alchemy') {
-      await api.updateAiPrompts({ story_alchemy: promptText });
-      if (state.aiStatus) state.aiStatus.story_system_prompt = promptText;
-    } else {
-      await api.patchSettings({ ai_chat_system_prompt: promptText });
-      if (state.aiStatus) state.aiStatus.chat_system_prompt = promptText;
-    }
+  onSaveSystemPrompt: async (promptText) => {
+    await api.updateAiPrompts({ story_alchemy: promptText });
+    if (state.aiStatus) state.aiStatus.story_system_prompt = promptText;
   },
   onSwitchExpandModel: async (modelName) => {
     await api.patchSettings({ ai_expand_model: modelName });
@@ -415,14 +348,12 @@ const aiChat = createAiChatController({
   onUnauthorized: () => { if (state.auth.authenticated) privacyLock.lockLocally({ notifyServer: false }); },
   bumpActivity: privacyLock.bumpActivity,
   onStateChange: syncAllAiSessionIndicators,
-  getExternalBusyTask: () => getRunningExpandSessionInfo((item) => openExpandEntry(item)) || getRunningTagStudioTaskInfo((opts) => openStudioEntry(opts)),
   toast,
   icons: ICONS,
 });
 
 const triage = createTriageController({
   canHandleKey: () => !isConfirmOpen() && !isSubmodalOpen() && !isModalOpen(),
-  onOpenExpand: (item) => openExpandEntry(item),
   onOpenAiChat: (item) => aiChat.open({ mediaItem: item }),
   onDepthChange: () => navHistory.scheduleHistorySync(),
   onFinished: () => {
@@ -435,23 +366,11 @@ const viewer = createViewer({
   rootEl: dom.viewerRoot,
   getTagDetails: (item) => getTagDetailsWithNames(item),
   getAiButtonBadges: (item) => ({
-    expand: getExpandBadgeState(item?.id),
     chat: aiChat.getSessionBadgeState(item),
   }),
   canHandleKey: () => !isConfirmOpen() && !isSubmodalOpen() && !isModalOpen() && !triage.isOpen(),
-  onEscape: () => {
-    if (isInlineExpandOpen()) { closeInlineExpandOverlay({ silent: false }); return true; }
-    return false;
-  },
   onClose: () => {
-    closeInlineExpandOverlay({ silent: false });
     navHistory.scheduleHistorySync();
-  },
-  onItemChange: (item) => {
-    // 換圖時若懸浮擴寫列開著，無縫切換顯示新圖的擴寫畫布（舊圖生成中則背景續跑）
-    if (isInlineExpandOpen() && item) {
-      openInlineExpandForViewerItem(item);
-    }
   },
   onOpenSource: (item) => openMediaSourceSubmodal(item),
   onEditTags: (item) => {
@@ -472,7 +391,52 @@ const viewer = createViewer({
       },
     });
   },
-  onExpand: (item) => toggleViewerInlineExpand(item),
+  onQuickOrganize: (item) => {
+    const openNext = (nextItem) => {
+      if (!nextItem) return;
+      openItemTagsSheet(nextItem, {
+        quickTriage: true,
+        onUpdated: (mediaId, res) => {
+          const target = state.items.find((x) => x.id === mediaId);
+          if (target) {
+            target.tag_ids = [...res.tag_ids];
+            target.tag_details = [...res.tag_details];
+            target.has_ai_tags = target.tag_details.some((d) => d.source === 'ai');
+            target.ai_tag_count = target.tag_details.filter((d) => d.source === 'ai').length;
+          }
+          viewer.updateItemTags(mediaId, res.tag_ids, res.tag_details);
+        },
+        onConfirmNext: (mediaId, res) => {
+          if (state.query.untagged && res.tag_ids.length > 0) {
+            viewer.removeItemAndAdvance(mediaId);
+            galleryView.removeTilesInPlace([mediaId]);
+            const cur = viewer.getCurrentItem();
+            if (cur && viewer.isOpen()) openNext(cur);
+            return;
+          }
+          if (viewer.step(1)) {
+            const cur = viewer.getCurrentItem();
+            if (cur && viewer.isOpen()) openNext(cur);
+          } else {
+            toast('已是最後一張');
+          }
+        },
+        onSkip: () => {
+          if (viewer.step(1)) {
+            const cur = viewer.getCurrentItem();
+            if (cur && viewer.isOpen()) openNext(cur);
+          } else {
+            toast('已是最後一張');
+          }
+        },
+      });
+    };
+    openNext(item);
+  },
+  onExpand: (item) => {
+    viewer.close();
+    aiChat.open({ mediaItem: item });
+  },
   onRecordView: (mediaId) => {
     if (!mediaId) return;
     api.recordMediaView(mediaId).catch(() => {});
@@ -532,7 +496,6 @@ const galleryView = createGalleryView({
   openAddSheet,
   openTagSearchSheet: openSearchEntry,
   openBatchTagsSheet,
-  openTriage: (items, opts) => triage.open(items, { ...opts, label: getGalleryTitle() }),
   scheduleHistorySync: () => navHistory.scheduleHistorySync(),
 });
 
@@ -571,7 +534,7 @@ const onUnauth = () => { if (state.auth.authenticated) privacyLock.lockLocally({
 setUnauthorizedHandler(onUnauth);
 setThumbUnauthorizedHandler(onUnauth);
 
-async function enterAuthenticatedApp({ promptPasskeySetup = false } = {}) {
+async function enterAuthenticatedApp() {
   state.auth = await api.getAuthStatus();
   if (!state.auth.authenticated) {
     renderAuthScreen({ onAuthenticated: enterAuthenticatedApp, onRetry: bootstrap });
@@ -586,19 +549,16 @@ async function enterAuthenticatedApp({ promptPasskeySetup = false } = {}) {
   privacyLock.startIdleMonitor();
 
   state.view = 'home';
-  state.query = { untagged: false, tagIds: [], match: 'all', aiFilter: 'all', excludeTags: [] };
+  state.query = { untagged: false, tagIds: [], wdTags: [], match: 'all', aiFilter: 'all', excludeTags: [] };
   await homeView.loadHome();
   syncDownloadStatusQuietly();
   syncAiStatusQuietly();
   aiChat.resumeBackgroundJobs();
-  resumeExpandBackgroundJobs();
 
   if (state.pendingSharedUrl) {
     const shared = state.pendingSharedUrl;
     state.pendingSharedUrl = '';
     openAddSheet({ initialTab: 'url', initialUrl: shared });
-  } else if (promptPasskeySetup && state.auth.can_use_passkey && !IS_NATIVE_APP) {
-    openPasskeyPromoSheet();
   }
 }
 

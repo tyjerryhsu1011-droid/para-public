@@ -7,7 +7,6 @@ import { state } from '../../core/store.js';
 import { ensureThumbPipeline, observeThumbImages, purgeThumbBlobCache } from '../../core/thumb_cache.js';
 import { clearUndoStack } from '../../core/undo_stack.js';
 import { renderClipboardBar, stopDownloadPolling } from '../downloads.js';
-import { closeInlineExpandOverlay } from '../expand_sheet.js';
 
 export function createPrivacyLockController({
   onClearViews,
@@ -40,8 +39,6 @@ export function createPrivacyLockController({
   function scrubRenderedMedia() {
     onClearViews?.();
     purgeThumbBlobCache();
-    // 僅收起浮層 DOM，保留純記憶體 AI 產出與背景任務（解鎖後可無縫接回慢速模型結果）
-    closeInlineExpandOverlay({ silent: true });
     clearUndoStack();
     document.querySelectorAll('video').forEach((v) => {
       try { v.pause(); v.removeAttribute('src'); v.load(); } catch { /* 忽略 */ }
@@ -72,7 +69,7 @@ export function createPrivacyLockController({
     state.untagged = null;
     state.totalCount = 0;
     state.aiPendingReviewCount = 0;
-    state.query = { untagged: false, tagIds: [], match: 'all', aiFilter: 'all', excludeTags: [] };
+    state.query = { untagged: false, tagIds: [], wdTags: [], match: 'all', aiFilter: 'all', excludeTags: [] };
     state.clipUrl = '';
     renderClipboardBar();
     dom.content.innerHTML = '';

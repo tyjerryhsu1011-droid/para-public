@@ -74,40 +74,46 @@ export function createHomeView({
     const aiPending = state.aiPendingReviewCount || 0;
 
     const quickRowHtml = `
-      <div class="home-quick-row">
-        <button type="button" class="inbox-strip ${hasUntaggedItems ? '' : 'is-empty'}" id="untagged-card">
-          <div class="inbox-thumb">
-            ${untagged.cover_url
-              ? `<img data-private="1" data-src="${escapeHtml(untagged.cover_url)}" alt="" decoding="async" style="object-position:${untagged.focal_x}% ${untagged.focal_y}%">`
-              : `<span style="width:22px;height:22px;display:inline-flex">${ICONS.inbox}</span>`
-            }
-          </div>
-          <div class="inbox-meta">
-            <div class="inbox-title">
-              <span>無標籤</span>
-              <span class="inbox-pill">${untagged.count || 0}</span>
+      <div class="home-summary-bar">
+        <div class="home-quick-row">
+          <button type="button" class="inbox-strip ${hasUntaggedItems ? '' : 'is-empty'}" id="untagged-card">
+            <div class="inbox-thumb">
+              ${untagged.cover_url
+                ? `<img data-private="1" data-src="${escapeHtml(untagged.cover_url)}" alt="" decoding="async" style="object-position:${untagged.focal_x}% ${untagged.focal_y}%">`
+                : `<span style="width:22px;height:22px;display:inline-flex">${ICONS.inbox}</span>`
+              }
             </div>
-          </div>
-          <span class="inbox-arrow" style="width:20px;height:20px;display:inline-flex">${ICONS.chevronRight}</span>
-        </button>
-        <button type="button" class="all-media-pill" id="all-media-btn" aria-label="瀏覽全部圖影">
-          <span class="all-media-label">全部</span>
-          <span class="all-media-count">${state.totalCount}</span>
-        </button>
-      </div>
-      ${aiPending > 0 ? `
-        <div class="ai-review-banner" id="home-ai-review-banner">
-          <button type="button" class="ai-review-main" id="home-ai-review-open">
-            <span class="ai-review-icon">${icon('ai', 'is-lg')}</span>
-            <div class="ai-review-meta">
-              <div class="ai-review-title">AI 待審核 <span class="inbox-pill is-ai">${aiPending}</span></div>
+            <div class="inbox-meta">
+              <div class="inbox-title">
+                <span>無標籤</span>
+                <span class="inbox-pill">${untagged.count || 0}</span>
+              </div>
             </div>
+            <span class="inbox-arrow" style="width:20px;height:20px;display:inline-flex">${ICONS.chevronRight}</span>
           </button>
-          <button type="button" class="btn btn-primary btn-sm ai-review-triage-btn" id="home-ai-triage-btn">
-            ${ICONS.bolt}<span>極速整理</span>
+          <button type="button" class="all-media-pill" id="all-media-btn" aria-label="瀏覽全部圖影">
+            <span class="all-media-icon" aria-hidden="true">${icon('image', 'is-lg')}</span>
+            <span class="all-media-meta">
+              <span class="all-media-label">全部</span>
+              <span class="all-media-count">${state.totalCount}</span>
+            </span>
+            <span class="all-media-arrow" aria-hidden="true">${ICONS.chevronRight}</span>
           </button>
         </div>
-      ` : ''}
+        ${aiPending > 0 ? `
+          <div class="ai-review-banner" id="home-ai-review-banner">
+            <button type="button" class="ai-review-main" id="home-ai-review-open">
+              <span class="ai-review-icon">${icon('ai', 'is-lg')}</span>
+              <div class="ai-review-meta">
+                <div class="ai-review-title">AI 待審核 <span class="inbox-pill is-ai">${aiPending}</span></div>
+              </div>
+            </button>
+            <button type="button" class="btn btn-primary btn-sm ai-review-triage-btn" id="home-ai-triage-btn">
+              ${ICONS.bolt}<span>極速整理</span>
+            </button>
+          </div>
+        ` : ''}
+      </div>
     `;
 
     const collections = state.collections || [];

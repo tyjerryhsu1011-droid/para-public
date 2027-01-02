@@ -27,12 +27,7 @@ export function getRenderGen() {
   return renderGen;
 }
 
-export function bumpRenderGen() {
-  renderGen += 1;
-  return renderGen;
-}
-
-export function resolvePreviewUrl(rawUrl) {
+function resolvePreviewUrl(rawUrl) {
   if (!rawUrl) return '';
   if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:')) return rawUrl;
   const isMediaThumb = /^\/api\/media\/[^/]+\/thumb/.test(rawUrl);
@@ -43,7 +38,7 @@ export function resolvePreviewUrl(rawUrl) {
   const level = state.thumbBlurLevel || 'medium';
   const sep = rawUrl.includes('?') ? '&' : '?';
   if (mode === 'blur') {
-    return `${rawUrl}${sep}mode=blur&blur_level=${encodeURIComponent(level)}`;
+    return `${rawUrl}${sep}mode=blur&blur_level=${encodeURIComponent(level)}&bv=2`;
   }
   return `${rawUrl}${sep}mode=clear`;
 }

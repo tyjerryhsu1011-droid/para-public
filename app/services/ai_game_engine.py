@@ -5,501 +5,559 @@ import random
 import re
 from typing import Any
 
-MAX_ENGINE_VARS = 16
-MAX_END_STATUSES = 12
-_KEY_CLEAN_RE = re.compile(r"[^a-zA-Z0-9_]")
-_OPEN_TAG_RE = re.compile(r"<(thought|state|reply)>", re.IGNORECASE)
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
-
-VALID_VAR_TYPES = ("meter", "number", "text")
-
-
-def _to_number(val: Any, fallback: float = 0.0) -> float:
-    try:
-        n = float(val)
-        if n != n or n in (float("inf"), float("-inf")):
-            return fallback
-        return n
-    except (TypeError, ValueError):
-        return fallback
+_THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
+_VALID_VAR_TYPES = {"meter", "number", "text"}
+_VAR_KEY_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,31}$")
+_OPEN_TAG_RE = re.compile(r"<(thought|think|state|reply)>", re.IGNORECASE)
 
 
-def _format_num(n: float) -> int | float:
-    r = round(float(n), 2)
-    return int(r) if r == int(r) else r
-
-
-def _clamp(val: float, min_v: float | None, max_v: float | None) -> int | float:
-    out = float(val)
-    if min_v is not None and out < min_v:
-        out = min_v
-    if max_v is not None and out > max_v:
-        out = max_v
-    return _format_num(out)
-
-
-def sanitize_var_key(raw: Any) -> str:
-    s = _KEY_CLEAN_RE.sub("_", str(raw or "").strip())
-    s = re.sub(r"_+", "_", s).strip("_")
-    if s and s[0].isdigit():
-        s = f"v_{s}"
-    return s[:32]
-
-
-def normalize_engine_config(raw: Any) -> dict[str, Any] | None:
-    """正規化並驗證互動引擎設定；若結構無效則回傳 None。"""
-    if not isinstance(raw, dict):
+def _try_loads_dict(cand: str) -> dict[str, Any] | None:
+    s = (cand or "").strip()
+    if not s:
         return None
-    enabled = bool(raw.get("enabled", False))
-    append_format = bool(raw.get("append_format", True))
-    include_thought = bool(raw.get("include_thought", True))
-
-    raw_ends = raw.get("end_statuses")
-    end_statuses: list[str] = []
-    if isinstance(raw_ends, str):
-        raw_ends = [x.strip() for x in re.split(r"[,，;\n]+", raw_ends) if x.strip()]
-    if isinstance(raw_ends, list):
-        seen_end: set[str] = set()
-        for item in raw_ends:
-            s = str(item or "").strip()[:32]
-            if s and s not in seen_end:
-                seen_end.add(s)
-                end_statuses.append(s)
-            if len(end_statuses) >= MAX_END_STATUSES:
-                break
-
-    raw_vars = raw.get("vars")
-    vars_out: list[dict[str, Any]] = []
-    seen_keys: set[str] = set()
-    if isinstance(raw_vars, list):
-        for item in raw_vars:
-            if not isinstance(item, dict):
-                continue
-            key = sanitize_var_key(item.get("key"))
-            if not key or key in seen_keys:
-                continue
-            seen_keys.add(key)
-            vtype = str(item.get("type") or "number").strip().lower()
-            if vtype not in VALID_VAR_TYPES:
-                vtype = "number"
-            label = str(item.get("label") or key).strip()[:24] or key
-            secret = bool(item.get("secret", False))
-
-            if vtype == "text":
-                vars_out.append(
-                    {
-                        "key": key,
-                        "label": label,
-                        "type": "text",
-                        "initial": str(item.get("initial") or "").strip()[:60],
-                        "secret": secret,
-                    }
-                )
-            else:
-                min_raw = item.get("min")
-                max_raw = item.get("max")
-                min_v: float | None = _to_number(min_raw) if min_raw not in (None, "") else (0.0 if vtype == "meter" else None)
-                max_v: float | None = _to_number(max_raw) if max_raw not in (None, "") else (100.0 if vtype == "meter" else None)
-                if min_v is not None and max_v is not None and min_v > max_v:
-                    min_v, max_v = max_v, min_v
-                init_num = _clamp(_to_number(item.get("initial"), min_v if min_v is not None else 0.0), min_v, max_v)
-                entry: dict[str, Any] = {
-                    "key": key,
-                    "label": label,
-                    "type": vtype,
-                    "initial": init_num,
-                    "min": _format_num(min_v) if min_v is not None else None,
-                    "max": _format_num(max_v) if max_v is not None else None,
-                    "secret": secret,
-                }
-                rmin_raw = item.get("random_min")
-                rmax_raw = item.get("random_max")
-                if rmin_raw not in (None, "") and rmax_raw not in (None, ""):
-                    rmin = _to_number(rmin_raw)
-                    rmax = _to_number(rmax_raw)
-                    if rmin > rmax:
-                        rmin, rmax = rmax, rmin
-                    entry["random_min"] = _format_num(rmin)
-                    entry["random_max"] = _format_num(rmax)
-                vars_out.append(entry)
-
-            if len(vars_out) >= MAX_ENGINE_VARS:
-                break
-
-    return {
-        "enabled": enabled,
-        "append_format": append_format,
-        "include_thought": include_thought,
-        "end_statuses": end_statuses,
-        "vars": vars_out,
-    }
+    for variant in (s, _TRAILING_COMMA_RE.sub(r"\1", s)):
+        try:
+            obj = json.loads(variant, strict=False)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return None
 
 
-def _roll_initial_value(var: dict[str, Any], rng: random.Random) -> Any:
-    if var["type"] == "text":
-        return str(var.get("initial") or "")
-    min_v = var.get("min")
-    max_v = var.get("max")
-    rmin = var.get("random_min")
-    rmax = var.get("random_max")
-    if rmin is not None and rmax is not None:
-        if float(rmin).is_integer() and float(rmax).is_integer():
-            rolled = float(rng.randint(int(rmin), int(rmax)))
-        else:
-            rolled = rng.uniform(float(rmin), float(rmax))
-        return _clamp(rolled, min_v, max_v)
-    return _clamp(_to_number(var.get("initial"), 0.0), min_v, max_v)
-
-
-def _detect_end_status(engine_cfg: dict[str, Any], values: dict[str, Any], explicit_status: str = "") -> str:
-    ends = engine_cfg.get("end_statuses") or []
-    if not ends:
-        return ""
-    if explicit_status and explicit_status in ends:
-        return explicit_status
-    for var in engine_cfg.get("vars") or []:
-        if var["type"] == "text":
-            val = str(values.get(var["key"]) or "").strip()
-            if val in ends:
-                return val
-    return ""
-
-
-def init_engine_state(engine_cfg: dict[str, Any], rng: random.Random | None = None) -> dict[str, Any]:
-    gen = rng or random.SystemRandom()
-    values: dict[str, Any] = {}
-    for var in engine_cfg.get("vars") or []:
-        values[var["key"]] = _roll_initial_value(var, gen)
-    end_status = _detect_end_status(engine_cfg, values)
-    return {
-        "values": values,
-        "deltas": {},
-        "ended": bool(end_status),
-        "end_status": end_status,
-        "turn": 0,
-    }
-
-
-def normalize_engine_state(engine_cfg: dict[str, Any], raw_state: Any) -> dict[str, Any]:
-    if not isinstance(raw_state, dict) or not isinstance(raw_state.get("values"), dict):
-        return init_engine_state(engine_cfg)
-    raw_vals = raw_state["values"]
-    gen = random.SystemRandom()
-    values: dict[str, Any] = {}
-    for var in engine_cfg.get("vars") or []:
-        k = var["key"]
-        if k not in raw_vals:
-            values[k] = _roll_initial_value(var, gen)
-        elif var["type"] == "text":
-            values[k] = str(raw_vals.get(k) or "").strip()[:120]
-        else:
-            values[k] = _clamp(_to_number(raw_vals.get(k), _to_number(var.get("initial"), 0.0)), var.get("min"), var.get("max"))
-    end_status = _detect_end_status(engine_cfg, values, str(raw_state.get("end_status") or "").strip())
-    turn = max(0, int(_to_number(raw_state.get("turn"), 0)))
-    return {
-        "values": values,
-        "deltas": {},
-        "ended": bool(end_status),
-        "end_status": end_status,
-        "turn": turn,
-    }
-
-
-def apply_state_patch(
-    engine_cfg: dict[str, Any],
-    cur_state: dict[str, Any],
-    patch: dict[str, Any] | None,
-) -> dict[str, Any]:
-    """套用模型輸出的 JSON 狀態補丁：優先由程式精算 `<key>_delta` 避免本機模型加減算錯。"""
-    values = dict(cur_state.get("values") or {})
-    deltas: dict[str, int | float] = {}
-    explicit_end = ""
-
-    if isinstance(patch, dict):
-        if isinstance(patch.get("end_status"), str):
-            explicit_end = patch["end_status"].strip()
-        for var in engine_cfg.get("vars") or []:
-            k = var["key"]
-            vtype = var["type"]
-            if vtype == "text":
-                if k in patch and patch[k] is not None:
-                    values[k] = str(patch[k]).strip()[:120]
-                continue
-
-            min_v = var.get("min")
-            max_v = var.get("max")
-            old_num = _to_number(values.get(k), _to_number(var.get("initial"), 0.0))
-            delta_key = f"{k}_delta"
-            if delta_key in patch and patch[delta_key] is not None:
-                delta_val = _to_number(patch[delta_key], 0.0)
-                new_num = _clamp(old_num + delta_val, min_v, max_v)
-                actual_delta = _format_num(float(new_num) - old_num)
-                values[k] = new_num
-                if actual_delta != 0:
-                    deltas[k] = actual_delta
-            elif k in patch and patch[k] is not None:
-                new_num = _clamp(_to_number(patch[k], old_num), min_v, max_v)
-                actual_delta = _format_num(float(new_num) - old_num)
-                values[k] = new_num
-                if actual_delta != 0:
-                    deltas[k] = actual_delta
-
-    end_status = _detect_end_status(engine_cfg, values, explicit_end)
-    return {
-        "values": values,
-        "deltas": deltas,
-        "ended": bool(end_status),
-        "end_status": end_status,
-        "turn": int(cur_state.get("turn") or 0) + 1,
-    }
-
-
-def build_format_contract_block(engine_cfg: dict[str, Any]) -> str:
-    """組裝清晰、嚴格的 `<thought>`／`<state>`／`<reply>` 輸出格式契約。"""
-    vars_list = engine_cfg.get("vars") or []
-    sample_state: dict[str, Any] = {}
-    for var in vars_list:
-        if var["type"] == "text":
-            sample_state[var["key"]] = str(var.get("initial") or "進行中")
-        else:
-            sample_state[f"{var['key']}_delta"] = 0
-    if not sample_state:
-        sample_state = {"status": "進行中"}
-    json_example = json.dumps(sample_state, ensure_ascii=False)
-    include_thought = bool(engine_cfg.get("include_thought", True))
-    end_list = engine_cfg.get("end_statuses") or []
-    end_hint = f"\n- 觸發結束條件時，請將對應文字狀態欄位設為以下之一：{', '.join(end_list)}" if end_list else ""
-
-    lines = ["【輸出格式契約（嚴格遵守標籤順序，標籤外不輸出多餘文字）】"]
-    if include_thought:
-        lines.append("<thought>\n先做簡短判定檢查：1) 本輪是否符合觸發條件？ 2) 各變數變化量為何？\n</thought>")
-    lines.append(f"<state>\n{json_example}\n</state>")
-    lines.append("<reply>\n在此輸出給玩家閱讀的正式劇情與台詞正文。\n</reply>")
-    lines.append("數值規則：\n- 數值變數優先輸出 `<鍵名>_delta`（正負變化量，如 `+10` 或 `-5`），由程式負責精算與夾住上下限。")
-    if end_hint:
-        lines.append(end_hint.lstrip("\n"))
-    return "\n".join(lines)
-
-
-def render_prompt_with_engine(
-    base_prompt: str,
-    engine_cfg: dict[str, Any],
-    state: dict[str, Any],
-) -> str:
-    """原地替換手寫框中已宣告的 `{鍵名}`，並附加當前黑板狀態與可選格式契約。"""
-    values = state.get("values") or {}
-    declared = {v["key"]: v for v in (engine_cfg.get("vars") or [])}
-
-    def _sub_var(match: re.Match[str]) -> str:
-        k = match.group(1)
-        if k in declared:
-            return str(values.get(k, ""))
-        return match.group(0)
-
-    rendered = re.sub(r"\{([a-zA-Z0-9_]+)\}", _sub_var, str(base_prompt or ""))
-    sections = [rendered.strip()] if rendered.strip() else []
-
-    if declared:
-        state_lines = ["【當前系統狀態】"]
-        for var in engine_cfg.get("vars") or []:
-            k = var["key"]
-            val = values.get(k, "")
-            sec_tag = "（對玩家隱藏）" if var.get("secret") else ""
-            if var["type"] == "meter":
-                mn = var.get("min", 0)
-                mx = var.get("max", 100)
-                state_lines.append(f"- {var['label']}（{k}）：{val} / {mx}（範圍 {mn}~{mx}）{sec_tag}")
-            elif var["type"] == "number":
-                mn = var.get("min")
-                mx = var.get("max")
-                rng_txt = f"（範圍 {mn if mn is not None else '-∞'}~{mx if mx is not None else '+∞'}）" if (mn is not None or mx is not None) else ""
-                state_lines.append(f"- {var['label']}（{k}）：{val}{rng_txt}{sec_tag}")
-            else:
-                state_lines.append(f"- {var['label']}（{k}）：{val}{sec_tag}")
-        sections.append("\n".join(state_lines))
-
-    if engine_cfg.get("append_format", True):
-        sections.append(build_format_contract_block(engine_cfg))
-
-    return "\n\n".join(sections)
-
-
-def parse_state_json_block(raw: str) -> dict[str, Any] | None:
-    text = (raw or "").strip()
+def extract_json_object(raw_text: str) -> dict[str, Any] | None:
+    text = (raw_text or "").strip()
     if not text:
         return None
-    fence = _JSON_FENCE_RE.search(text)
-    if fence:
-        text = fence.group(1).strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    candidate = text[start : end + 1]
-    # 容錯修正尾隨逗號與顯式正號（如 +10）
-    candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
-    candidate = re.sub(r":\s*\+(\d+(?:\.\d+)?)", r": \1", candidate)
+    cleaned = _THINK_TAG_RE.sub("", text).strip()
+    candidates = [cleaned, text] if cleaned and cleaned != text else [text]
+    decoder = json.JSONDecoder(strict=False)
+    for src in candidates:
+        direct = _try_loads_dict(src)
+        if direct is not None:
+            return direct
+        m = _JSON_FENCE_RE.search(src)
+        if m:
+            fenced = _try_loads_dict(m.group(1))
+            if fenced is not None:
+                return fenced
+        best: dict[str, Any] | None = None
+        pos = 0
+        while True:
+            idx = src.find("{", pos)
+            if idx == -1:
+                break
+            pos = idx + 1
+            try:
+                obj, _end = decoder.raw_decode(src[idx:])
+                if isinstance(obj, dict) and (best is None or len(obj) > len(best)):
+                    best = obj
+            except Exception:
+                last_r = src.rfind("}")
+                if last_r > idx:
+                    repaired = _try_loads_dict(src[idx : last_r + 1])
+                    if repaired is not None and (best is None or len(repaired) > len(best)):
+                        best = repaired
+        if best is not None:
+            return best
+    return None
+
+
+def _to_number(val: Any, default: float = 0.0) -> int | float:
+    if isinstance(val, bool):
+        return int(val)
+    if isinstance(val, (int, float)):
+        return int(val) if float(val).is_integer() else round(float(val), 2)
     try:
-        obj = json.loads(candidate)
-        return obj if isinstance(obj, dict) else None
+        s = str(val).strip()
+        if not s:
+            return int(default) if float(default).is_integer() else default
+        f = float(s)
+        return int(f) if f.is_integer() else round(f, 2)
+    except Exception:
+        return int(default) if float(default).is_integer() else default
+
+
+def _to_opt_number(val: Any) -> int | float | None:
+    if val is None or val == "":
+        return None
+    if isinstance(val, bool):
+        return None
+    try:
+        f = float(val)
+        return int(f) if f.is_integer() else round(f, 2)
     except Exception:
         return None
 
 
-class TaggedStreamParser:
-    """串流分離 `<thought>`、`<state>` 與 `<reply>`，含純 JSON 與純文字容錯降級（零吞字）。"""
+def default_engine_config() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "enable_thought": True,
+        "auto_format_prompt": True,
+        "vars": [],
+        "end_statuses": ["DEAL", "KICK_OUT", "END"],
+    }
 
-    def __init__(self) -> None:
-        self._buf: str = ""
-        self._raw_all: list[str] = []
-        self._mode: str = "idle"  # 'idle' | 'thought' | 'state' | 'reply'
-        self._saw_any_tag: bool = False
+
+def normalize_engine_config(raw: Any) -> dict[str, Any]:
+    base = default_engine_config()
+    if not isinstance(raw, dict):
+        return base
+
+    enabled = bool(raw.get("enabled", False))
+    enable_thought = bool(raw.get("enable_thought", True))
+    auto_format_prompt = bool(raw.get("auto_format_prompt", True))
+
+    clean_vars: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    raw_vars = raw.get("vars")
+    if isinstance(raw_vars, list):
+        for item in raw_vars:
+            if not isinstance(item, dict) or len(clean_vars) >= 16:
+                continue
+            key = str(item.get("key") or "").strip()
+            if not key or not _VAR_KEY_RE.match(key) or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            vtype = str(item.get("type") or "text").strip().lower()
+            if vtype not in _VALID_VAR_TYPES:
+                vtype = "text"
+            label = str(item.get("label") or key).strip()[:24] or key
+            secret = bool(item.get("secret", False))
+
+            entry: dict[str, Any] = {
+                "key": key,
+                "label": label,
+                "type": vtype,
+                "secret": secret,
+            }
+            if vtype == "text":
+                entry["initial"] = str(item.get("initial") or "").strip()[:120]
+            else:
+                vmin = _to_opt_number(item.get("min"))
+                vmax = _to_opt_number(item.get("max"))
+                if vtype == "meter":
+                    if vmin is None:
+                        vmin = 0
+                    if vmax is None:
+                        vmax = 100
+                if vmin is not None and vmax is not None and vmin > vmax:
+                    vmin, vmax = vmax, vmin
+                rmin = _to_opt_number(item.get("random_min"))
+                rmax = _to_opt_number(item.get("random_max"))
+                if rmin is not None and rmax is not None and rmin > rmax:
+                    rmin, rmax = rmax, rmin
+                init_val = _to_number(item.get("initial"), 100 if vtype == "meter" else 0)
+                if vmin is not None and init_val < vmin:
+                    init_val = vmin
+                if vmax is not None and init_val > vmax:
+                    init_val = vmax
+                entry["initial"] = init_val
+                if vmin is not None:
+                    entry["min"] = vmin
+                if vmax is not None:
+                    entry["max"] = vmax
+                if rmin is not None and rmax is not None:
+                    entry["random_min"] = rmin
+                    entry["random_max"] = rmax
+            clean_vars.append(entry)
+
+    raw_ends = raw.get("end_statuses")
+    end_statuses: list[str] = []
+    if isinstance(raw_ends, str):
+        raw_ends = [x.strip() for x in re.split(r"[,，\s]+", raw_ends) if x.strip()]
+    if isinstance(raw_ends, list):
+        for s in raw_ends:
+            tok = str(s or "").strip()[:32]
+            if tok and tok not in end_statuses:
+                end_statuses.append(tok)
+            if len(end_statuses) >= 8:
+                break
+
+    return {
+        "enabled": enabled,
+        "enable_thought": enable_thought,
+        "auto_format_prompt": auto_format_prompt,
+        "vars": clean_vars,
+        "end_statuses": end_statuses,
+    }
+
+
+def roll_initial_state(engine: dict[str, Any]) -> dict[str, Any]:
+    norm = normalize_engine_config(engine)
+    out: dict[str, Any] = {}
+    for v in norm["vars"]:
+        key = v["key"]
+        if v["type"] == "text":
+            out[key] = str(v.get("initial") or "")
+        else:
+            rmin = v.get("random_min")
+            rmax = v.get("random_max")
+            if rmin is not None and rmax is not None:
+                lo, hi = int(round(float(rmin))), int(round(float(rmax)))
+                val: int | float = random.randint(min(lo, hi), max(lo, hi))
+            else:
+                val = _to_number(v.get("initial"), 0)
+            out[key] = _clamp_var(v, val)
+    return out
+
+
+def _clamp_var(v: dict[str, Any], val: int | float) -> int | float:
+    num = _to_number(val, 0)
+    if v.get("min") is not None and num < v["min"]:
+        num = v["min"]
+    if v.get("max") is not None and num > v["max"]:
+        num = v["max"]
+    return num
+
+
+def resolve_live_state(engine: dict[str, Any], raw_state: dict[str, Any] | None) -> dict[str, Any]:
+    norm = normalize_engine_config(engine)
+    src = raw_state if isinstance(raw_state, dict) else {}
+    out: dict[str, Any] = {}
+    for v in norm["vars"]:
+        key = v["key"]
+        if key in src and src[key] is not None:
+            if v["type"] == "text":
+                out[key] = str(src[key]).strip()[:120]
+            else:
+                out[key] = _clamp_var(v, src[key])
+        else:
+            out[key] = v.get("initial", "" if v["type"] == "text" else 0)
+    return out
+
+
+def build_state_block(engine: dict[str, Any], live_state: dict[str, Any]) -> str:
+    norm = normalize_engine_config(engine)
+    if not norm["vars"]:
+        return ""
+    lines = ["【當前系統狀態（由系統每輪更新，請嚴格依據以下數值判斷）】"]
+    for v in norm["vars"]:
+        key = v["key"]
+        val = live_state.get(key, v.get("initial", ""))
+        suffix = f" / {v['max']}" if v["type"] == "meter" and v.get("max") is not None else ""
+        secret_note = "（絕密，嚴禁向使用者透露具體數值）" if v.get("secret") else ""
+        lines.append(f"- {v['label']}（{key}）：{val}{suffix}{secret_note}")
+    return "\n".join(lines)
+
+
+def build_format_contract_block(engine: dict[str, Any]) -> str:
+    norm = normalize_engine_config(engine)
+    has_thought = bool(norm["enable_thought"])
+    vars_list = norm["vars"]
+    has_vars = len(vars_list) > 0
+    if not has_thought and not has_vars:
+        return ""
+
+    parts = ["【管線輸出格式（嚴格依序輸出以下標籤區塊，不要在區塊外多加文字）】"]
+    if has_thought:
+        parts.append(
+            "<thought>\n"
+            "（隱藏思維小抄：先依規則核對數值、做計算與決定本輪策略；此區塊不會直接顯示給使用者）\n"
+            "</thought>"
+        )
+    if has_vars:
+        sample_pairs: list[str] = []
+        legend: list[str] = []
+        for v in vars_list:
+            key = v["key"]
+            if v["type"] == "text":
+                sample_pairs.append(f'"{key}": "{v.get("initial") or "值"}"')
+                legend.append(f"{key}（文字）")
+            elif v["type"] == "meter":
+                sample_pairs.append(f'"{key}_delta": 0')
+                legend.append(f"{key}_delta（增減量，系統自動計算並限於 {v.get('min', 0)}~{v.get('max', 100)}；或填 {key} 直接設定）")
+            else:
+                sample_pairs.append(f'"{key}": {v.get("initial", 0)}')
+                legend.append(f"{key}（新數值）或 {key}_delta（增減量）")
+        parts.append("<state>\n{" + ", ".join(sample_pairs) + "}\n</state>")
+        parts.append("state 欄位僅需填入本輪有變動的鍵（合法 JSON）：" + "；".join(legend) + "。")
+    parts.append(
+        "<reply>\n"
+        "寫給使用者的正式回覆正文（自然輸出，不需 JSON 跳脫）。\n"
+        "</reply>"
+    )
+    return "\n".join(parts)
+
+
+def substitute_prompt_placeholders(prompt_text: str, engine: dict[str, Any], live_state: dict[str, Any]) -> str:
+    if not prompt_text:
+        return ""
+    norm = normalize_engine_config(engine)
+    if not norm["vars"]:
+        return prompt_text
+    out = prompt_text
+    # 僅替換已宣告的變數鍵，避免誤傷提示詞內其他大括號或 JSON 範例
+    for v in norm["vars"]:
+        key = v["key"]
+        val = str(live_state.get(key, v.get("initial", "")))
+        out = out.replace("{" + key + "}", val)
+    return out
+
+
+def build_engine_system_prompt(
+    base_prompt: str,
+    engine: dict[str, Any],
+    raw_state: dict[str, Any] | None,
+) -> tuple[str, dict[str, Any]]:
+    norm = normalize_engine_config(engine)
+    live_state = resolve_live_state(norm, raw_state)
+    if not norm["enabled"]:
+        return base_prompt, live_state
+
+    rendered_base = substitute_prompt_placeholders(base_prompt, norm, live_state)
+    sections = [s for s in (rendered_base.strip(), build_state_block(norm, live_state)) if s]
+    if norm["auto_format_prompt"]:
+        fmt_block = build_format_contract_block(norm)
+        if fmt_block:
+            sections.append(fmt_block)
+    return "\n\n".join(sections), live_state
+
+
+def apply_state_patch(
+    engine: dict[str, Any],
+    current_state: dict[str, Any],
+    patch: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]], bool]:
+    norm = normalize_engine_config(engine)
+    next_state = resolve_live_state(norm, current_state)
+    changes: dict[str, dict[str, Any]] = {}
+    if isinstance(patch, dict):
+        var_map = {v["key"]: v for v in norm["vars"]}
+        # 先處理絕對值，再套用 _delta，確保同時出現時不互相覆寫錯亂
+        for key, v in var_map.items():
+            prev_val = next_state.get(key)
+            updated = False
+            new_val = prev_val
+            if key in patch and patch[key] is not None:
+                if v["type"] == "text":
+                    cand = str(patch[key]).strip()[:120]
+                    if cand:
+                        new_val = cand
+                        updated = True
+                else:
+                    new_val = _clamp_var(v, patch[key])
+                    updated = True
+            delta_key = f"{key}_delta"
+            if v["type"] != "text" and delta_key in patch and patch[delta_key] is not None:
+                delta_val = _to_number(patch[delta_key], 0)
+                base_num = _to_number(new_val if updated else prev_val, 0)
+                new_val = _clamp_var(v, base_num + delta_val)
+                updated = True
+
+            if updated and new_val != prev_val:
+                next_state[key] = new_val
+                chg: dict[str, Any] = {"prev": prev_val, "next": new_val}
+                if v["type"] != "text":
+                    diff = round(float(new_val) - float(_to_number(prev_val, 0)), 2)
+                    chg["delta"] = int(diff) if diff.is_integer() else diff
+                changes[key] = chg
+
+    end_set = {s.casefold() for s in norm["end_statuses"]}
+    ended = False
+    if end_set:
+        for v in norm["vars"]:
+            if v["type"] == "text":
+                cur_txt = str(next_state.get(v["key"], "")).strip().casefold()
+                if cur_txt and cur_txt in end_set:
+                    ended = True
+                    break
+    return next_state, changes, ended
+
+
+class TaggedStreamParser:
+    """容錯分段串流解析器：即時分離 <thought>、<state>、<reply> 並支援純文字與純 JSON 自動降級。"""
+
+    def __init__(self, engine: dict[str, Any], live_state: dict[str, Any]) -> None:
+        self.engine = normalize_engine_config(engine)
+        self.state = resolve_live_state(self.engine, live_state)
+        self._mode = "PRE"  # PRE | IN_THOUGHT | IN_STATE | BETWEEN | IN_REPLY | PLAIN | RAW_JSON | DONE
+        self._close_tag = ""
+        self._buf = ""
         self._thought_parts: list[str] = []
         self._state_parts: list[str] = []
-        self._reply_emitted: bool = False
+        self._raw_json_parts: list[str] = []
+        self._reply_parts: list[str] = []
+        self._sent_phase: str = ""
+        self._state_emitted = False
 
-    def _safe_prefix_len(self, text: str) -> int:
-        lt = text.rfind("<")
-        if lt < 0:
-            return len(text)
-        # 保留尾端可能尚未收完的標籤片段（最多 16 字元）
-        if len(text) - lt <= 16:
-            return lt
-        return len(text)
+    def _emit_phase(self, phase: str) -> list[dict[str, Any]]:
+        if self._sent_phase == phase:
+            return []
+        self._sent_phase = phase
+        return [{"type": "engine_phase", "phase": phase}]
+
+    def _apply_state_raw(self, raw_json: str) -> list[dict[str, Any]]:
+        parsed = extract_json_object(raw_json)
+        if not isinstance(parsed, dict):
+            return []
+        self.state, changes, ended = apply_state_patch(self.engine, self.state, parsed)
+        self._state_emitted = True
+        return [{"type": "state", "state": dict(self.state), "changes": changes, "ended": ended}]
 
     def feed(self, chunk: str) -> list[dict[str, Any]]:
-        if not chunk:
+        if not chunk or self._mode == "DONE":
             return []
-        self._raw_all.append(chunk)
+        events: list[dict[str, Any]] = []
+        if self._mode == "PLAIN":
+            self._reply_parts.append(chunk)
+            return [{"type": "delta", "text": chunk}]
+        if self._mode == "RAW_JSON":
+            self._raw_json_parts.append(chunk)
+            return []
+
         self._buf += chunk
-        events: list[dict[str, Any]] = []
-
         while self._buf:
-            if self._mode == "idle":
-                m = _OPEN_TAG_RE.search(self._buf)
-                if not m:
-                    # 還沒出現任何標籤時先保留在緩衝區，避免把純文字或純 JSON 提前丟失
-                    if len(self._buf) > 2048 and not self._saw_any_tag:
-                        # 極長無標籤輸出：確認非 JSON 後即時轉純文字串流
-                        lead = self._buf.lstrip()
-                        if lead and not lead.startswith("{") and not lead.startswith("```"):
-                            safe = self._safe_prefix_len(self._buf)
-                            if safe > 0:
-                                txt = self._buf[:safe]
-                                self._buf = self._buf[safe:]
-                                self._reply_emitted = True
-                                events.append({"type": "delta", "text": txt})
+            if self._mode in ("PRE", "BETWEEN"):
+                stripped = self._buf.lstrip()
+                if not stripped:
                     break
-                tag = m.group(1).lower()
-                self._saw_any_tag = True
-                self._buf = self._buf[m.end() :]
-                self._mode = tag
-                events.append({"type": "engine_phase", "phase": tag})
-                continue
-
-            close_tag = f"</{self._mode}>"
-            idx = self._buf.lower().find(close_tag)
-            if self._mode == "reply":
-                if idx >= 0:
-                    piece = self._buf[:idx]
-                    if piece:
-                        self._reply_emitted = True
-                        events.append({"type": "delta", "text": piece})
-                    self._buf = self._buf[idx + len(close_tag) :]
-                    self._mode = "idle"
-                    continue
-                safe = self._safe_prefix_len(self._buf)
-                if safe > 0:
-                    piece = self._buf[:safe]
-                    self._buf = self._buf[safe:]
-                    self._reply_emitted = True
-                    events.append({"type": "delta", "text": piece})
-                break
-
-            if self._mode == "thought":
-                if idx >= 0:
-                    piece = self._buf[:idx]
-                    if piece:
-                        self._thought_parts.append(piece)
-                    full_th = "".join(self._thought_parts).strip()
-                    if full_th:
-                        events.append({"type": "thought", "text": full_th})
-                    self._buf = self._buf[idx + len(close_tag) :]
-                    self._mode = "idle"
-                    continue
-                safe = self._safe_prefix_len(self._buf)
-                if safe > 0:
-                    self._thought_parts.append(self._buf[:safe])
-                    self._buf = self._buf[safe:]
-                break
-
-            if self._mode == "state":
-                if idx >= 0:
-                    piece = self._buf[:idx]
-                    if piece:
-                        self._state_parts.append(piece)
-                    raw_st = "".join(self._state_parts).strip()
-                    patch = parse_state_json_block(raw_st)
-                    events.append({"type": "state_json", "raw": raw_st, "patch": patch})
-                    self._state_parts.clear()
-                    self._buf = self._buf[idx + len(close_tag) :]
-                    self._mode = "idle"
-                    continue
-                safe = self._safe_prefix_len(self._buf)
-                if safe > 0:
-                    self._state_parts.append(self._buf[:safe])
-                    self._buf = self._buf[safe:]
-                break
-
-        return events
-
-    def finalize(self) -> list[dict[str, Any]]:
-        events: list[dict[str, Any]] = []
-        if self._mode == "reply" and self._buf:
-            self._reply_emitted = True
-            events.append({"type": "delta", "text": self._buf})
-            self._buf = ""
-        elif self._mode == "thought":
-            if self._buf:
-                self._thought_parts.append(self._buf)
-                self._buf = ""
-            full_th = "".join(self._thought_parts).strip()
-            if full_th:
-                events.append({"type": "thought", "text": full_th})
-        elif self._mode == "state":
-            if self._buf:
-                self._state_parts.append(self._buf)
-                self._buf = ""
-            raw_st = "".join(self._state_parts).strip()
-            if raw_st:
-                events.append({"type": "state_json", "raw": raw_st, "patch": parse_state_json_block(raw_st)})
-        elif not self._saw_any_tag and not self._reply_emitted:
-            full_raw = "".join(self._raw_all).strip()
-            if full_raw:
-                obj = parse_state_json_block(full_raw)
-                if isinstance(obj, dict):
-                    reply_text = ""
-                    for k in ("reply", "text", "message", "content"):
-                        if isinstance(obj.get(k), str) and obj[k].strip():
-                            reply_text = obj[k].strip()
-                            break
-                    state_patch = {k: v for k, v in obj.items() if k not in ("reply", "text", "message", "content", "thought")}
-                    if isinstance(obj.get("thought"), str) and obj["thought"].strip():
-                        events.append({"type": "thought", "text": obj["thought"].strip()})
-                    if state_patch:
-                        events.append({"type": "state_json", "raw": full_raw, "patch": state_patch})
-                    if reply_text:
-                        self._reply_emitted = True
-                        events.append({"type": "delta", "text": reply_text})
+                if self._mode == "PRE" and (stripped.startswith("{") or stripped.startswith("```json")):
+                    self._mode = "RAW_JSON"
+                    self._raw_json_parts.append(self._buf)
+                    self._buf = ""
+                    events.extend(self._emit_phase("thinking"))
+                    break
+                m = _OPEN_TAG_RE.match(stripped)
+                if m:
+                    tag = m.group(1).lower()
+                    self._buf = stripped[m.end() :]
+                    if tag in ("thought", "think"):
+                        self._mode = "IN_THOUGHT"
+                        self._close_tag = f"</{tag}>"
+                        events.extend(self._emit_phase("thinking"))
+                    elif tag == "state":
+                        self._mode = "IN_STATE"
+                        self._close_tag = "</state>"
+                        events.extend(self._emit_phase("updating"))
                     else:
-                        self._reply_emitted = True
-                        events.append({"type": "delta", "text": full_raw})
-                else:
-                    self._reply_emitted = True
-                    events.append({"type": "delta", "text": full_raw})
-        elif self._saw_any_tag and not self._reply_emitted and self._buf.strip():
-            # 標籤已出現但缺少 <reply> 時，避免完全無字回覆
-            events.append({"type": "delta", "text": self._buf.strip()})
-            self._buf = ""
-        self._mode = "idle"
+                        self._mode = "IN_REPLY"
+                        self._close_tag = "</reply>"
+                        self._buf = self._buf.lstrip("\r\n")
+                    continue
+                # 若開頭像未完整標籤（如 "<th"），等下一個 chunk 再判定
+                if stripped.startswith("<") and len(stripped) < 12 and ">" not in stripped:
+                    break
+                # 模型略過 <reply> 直接寫正文：平滑降級串流輸出，不吞字
+                if self._mode == "BETWEEN" or len(stripped) >= 12 or not stripped.startswith("<"):
+                    self._mode = "PLAIN"
+                    text = stripped
+                    self._buf = ""
+                    self._reply_parts.append(text)
+                    events.append({"type": "delta", "text": text})
+                    break
+                break
+
+            if self._mode in ("IN_THOUGHT", "IN_STATE"):
+                low = self._buf.lower()
+                idx = low.find(self._close_tag)
+                if idx >= 0:
+                    seg = self._buf[:idx]
+                    self._buf = self._buf[idx + len(self._close_tag) :]
+                    if self._mode == "IN_THOUGHT":
+                        self._thought_parts.append(seg)
+                        thought_txt = "".join(self._thought_parts).strip()
+                        if thought_txt:
+                            events.append({"type": "thought", "text": thought_txt})
+                    else:
+                        self._state_parts.append(seg)
+                        events.extend(self._apply_state_raw("".join(self._state_parts)))
+                    self._mode = "BETWEEN"
+                    continue
+                keep = len(self._close_tag)
+                if len(self._buf) > keep:
+                    head = self._buf[:-keep]
+                    self._buf = self._buf[-keep:]
+                    if self._mode == "IN_THOUGHT":
+                        self._thought_parts.append(head)
+                    else:
+                        self._state_parts.append(head)
+                break
+
+            if self._mode == "IN_REPLY":
+                low = self._buf.lower()
+                idx = low.find(self._close_tag)
+                if idx >= 0:
+                    seg = self._buf[:idx].rstrip("\r\n")
+                    self._buf = ""
+                    if seg:
+                        self._reply_parts.append(seg)
+                        events.append({"type": "delta", "text": seg})
+                    self._mode = "DONE"
+                    break
+                keep = len(self._close_tag)
+                if len(self._buf) > keep:
+                    head = self._buf[:-keep]
+                    self._buf = self._buf[-keep:]
+                    self._reply_parts.append(head)
+                    events.append({"type": "delta", "text": head})
+                break
         return events
+
+    def flush(self) -> list[dict[str, Any]]:
+        events: list[dict[str, Any]] = []
+        if self._mode == "RAW_JSON":
+            raw = "".join(self._raw_json_parts).strip()
+            parsed = extract_json_object(raw)
+            if isinstance(parsed, dict):
+                thought_val = str(parsed.get("thought") or "").strip()
+                if thought_val:
+                    events.append({"type": "thought", "text": thought_val})
+                if self.engine["vars"]:
+                    self.state, changes, ended = apply_state_patch(self.engine, self.state, parsed)
+                    self._state_emitted = True
+                    events.append({"type": "state", "state": dict(self.state), "changes": changes, "ended": ended})
+                reply_val = str(parsed.get("reply") or "").strip()
+                if reply_val:
+                    self._reply_parts.append(reply_val)
+                    events.append({"type": "delta", "text": reply_val})
+                elif raw and not thought_val:
+                    self._reply_parts.append(raw)
+                    events.append({"type": "delta", "text": raw})
+            elif raw:
+                self._reply_parts.append(raw)
+                events.append({"type": "delta", "text": raw})
+            self._mode = "DONE"
+            return events
+
+        rem = self._buf
+        self._buf = ""
+        if not rem:
+            return events
+        if self._mode == "IN_THOUGHT":
+            self._thought_parts.append(rem)
+            thought_txt = "".join(self._thought_parts).strip()
+            if thought_txt:
+                events.append({"type": "thought", "text": thought_txt})
+        elif self._mode == "IN_STATE":
+            self._state_parts.append(rem)
+            events.extend(self._apply_state_raw("".join(self._state_parts)))
+        elif self._mode in ("IN_REPLY", "PRE", "BETWEEN", "PLAIN"):
+            text = rem.strip() if self._mode in ("PRE", "BETWEEN") else rem.rstrip("\r\n")
+            if text:
+                self._reply_parts.append(text)
+                events.append({"type": "delta", "text": text})
+        self._mode = "DONE"
+        return events
+
+    def reparse_replaced(self, full_text: str, notice: str = "") -> list[dict[str, Any]]:
+        """復讀煞車觸發 replace 時重新解析整段文字，避免原始標籤漏出。"""
+        fresh = TaggedStreamParser(self.engine, self.state)
+        evs = fresh.feed(full_text)
+        evs.extend(fresh.flush())
+        out: list[dict[str, Any]] = []
+        reply_chunks: list[str] = []
+        for ev in evs:
+            if ev.get("type") == "delta":
+                reply_chunks.append(str(ev.get("text") or ""))
+            elif ev.get("type") in ("thought", "state"):
+                out.append(ev)
+        self.state = fresh.state
+        rep_ev: dict[str, Any] = {"type": "replace", "text": "".join(reply_chunks)}
+        if notice:
+            rep_ev["notice"] = notice
+        out.append(rep_ev)
+        return out

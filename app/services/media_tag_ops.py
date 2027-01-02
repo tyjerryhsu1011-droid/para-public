@@ -13,6 +13,7 @@ from app.config import ConfigManager
 from app.db import Database
 from app.infra.fs_utils import ALL_MEDIA_EXTS, safe_unlink, sanitize_filename, unique_dest_path
 from app.services.media_tags import MediaTagService
+from app.services.tag_logic import load_media_wd_scores, rules_use_wd
 
 _VIEW_THROTTLE_SECONDS = 1.5
 _VIEW_FLUSH_BATCH_SIZE = 10
@@ -85,6 +86,7 @@ def format_media_item(
         "ai_last_status": row["ai_last_status"] if "ai_last_status" in keys else None,
         "ai_summary": ai_summary,
         "source_url": str(row["source_url"] or "") if "source_url" in keys else "",
+        "user_note": str(row["user_note"] or "") if "user_note" in keys else "",
         "view_count": int(row["view_count"] or 0) if "view_count" in keys else 0,
         "last_viewed_at": row["last_viewed_at"] if "last_viewed_at" in keys else None,
         "thumb_url": f"/api/media/{mid}/thumb",
@@ -134,6 +136,7 @@ class MediaTagOpsService:
         cur_ids = {r["tag_id"] for r in rows}
         src_map = {r["tag_id"]: (r["source"] or "manual") for r in rows}
         conf_map = {r["tag_id"]: float(r["confidence"]) for r in rows if r["confidence"] is not None}
+        wd_scores = load_media_wd_scores(conn, media_id) if rules_use_wd(rules) else None
         ev = self._logic_svc.evaluate_tag_set(
             cur_ids,
             rules=rules,
@@ -143,6 +146,7 @@ class MediaTagOpsService:
             source_map=src_map,
             confidence_map=conf_map,
             protected_ids=protected_ids,
+            wd_scores=wd_scores,
         )
         added = ev["added_ids"]
         removed = ev["removed_ids"]
@@ -669,6 +673,15 @@ class MediaTagOpsService:
             "logic_removed_names": logic_removed_set,
             "item_tags_map": item_tags_map,
         }
+
+    def update_media_note(self, media_id: str, note: str) -> dict[str, Any]:
+        clean = str(note or "").replace("\r\n", "\n").strip()[:500]
+        with self.db.session() as conn:
+            row = conn.execute("SELECT id FROM media_items WHERE id = ?", (media_id,)).fetchone()
+            if not row:
+                raise ValueError("找不到指定的媒體項目")
+            conn.execute("UPDATE media_items SET user_note = ? WHERE id = ?", (clean, media_id))
+        return {"ok": True, "media_id": media_id, "user_note": clean}
 
     def save_uploaded_path(
         self,

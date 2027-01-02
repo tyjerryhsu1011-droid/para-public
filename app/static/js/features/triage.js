@@ -2,8 +2,8 @@
 
 import { api, escapeHtml, maskMediaSession } from '../api.js';
 import { dom } from '../core/dom.js';
-import { closeSubmodal, openSubmodal } from '../core/modal_manager.js';
-import { events, findTagById, getTagDetailsWithNames, state, upsertTagInState } from '../core/store.js';
+import { openSubmodal } from '../core/modal_manager.js';
+import { events, getTagDetailsWithNames, state, upsertTagInState } from '../core/store.js';
 import { getCachedThumbUrl, invalidateMediaThumbs } from '../core/thumb_cache.js';
 import { performUndo, pushUndo } from '../core/undo_stack.js';
 import { icon, ICONS } from '../ui/icons.js';
@@ -12,7 +12,6 @@ import { formatLogicNotice } from './logic_rules_sheet.js';
 
 export function createTriageController({
   canHandleKey,
-  onOpenExpand,
   onOpenAiChat,
   onDepthChange,
   onFinished,
@@ -89,13 +88,8 @@ export function createTriageController({
     }
   }
 
-  function getPinnedQuickTags() {
-    const nonFmt = state.tags.filter((t) => !t.is_format_tag);
-    const pinned = nonFmt.filter((t) => t.pinned);
-    if (pinned.length >= 9) return pinned.slice(0, 9);
-    const pinnedSet = new Set(pinned.map((t) => t.id));
-    const rest = nonFmt.filter((t) => !pinnedSet.has(t.id));
-    return [...pinned, ...rest].slice(0, 9);
+  function getQuickTags() {
+    return state.tags.filter((t) => !t.is_format_tag);
   }
 
   function snapshotItemTags(item) {
@@ -306,12 +300,11 @@ export function createTriageController({
 
   function buildControlsHtml(item) {
     const details = getTagDetailsWithNames(item);
-    const quickTags = getPinnedQuickTags();
     const itemTagSet = new Set(item.tag_ids || []);
     const q = searchKeyword.trim().toLowerCase();
     const extraTags = q
       ? state.tags.filter((t) => !t.is_format_tag && t.name.toLowerCase().includes(q))
-      : state.tags.filter((t) => !t.is_format_tag && !quickTags.some((qt) => qt.id === t.id));
+      : getQuickTags();
     const exactExists = q && state.tags.some((t) => t.name.toLowerCase() === q);
 
     return `
@@ -323,11 +316,12 @@ export function createTriageController({
               <button type="button" class="tr-mini-btn is-ai" id="tr-confirm-stay" title="全部 AI 標轉人工 (C)">${icon('check', 'is-xs')}<span>全轉人工</span></button>
               <button type="button" class="tr-mini-btn is-danger" id="tr-strip-ai" title="剝除全部 AI 標 (X)">${icon('broom', 'is-xs')}<span>清 AI</span></button>
             ` : ''}
+            <button type="button" class="tr-mini-btn tr-mobile-more-btn" id="tr-more-tags-btn">${icon('search', 'is-xs')}<span>全部 / 新建</span></button>
           </div>
         </div>
         <div class="tr-current-tags">
           ${details.length === 0
-            ? `<span class="tr-tag-empty">目前無標籤 — 點下方常用標籤或按 1~9 秒打標</span>`
+            ? `<span class="tr-tag-empty">目前無標籤 — 從下方點選或搜尋標籤</span>`
             : details.map((d) => {
                 if (d.source === 'ai') {
                   const pct = d.confidence ? `${Math.round(d.confidence * 100)}%` : '';
@@ -353,24 +347,14 @@ export function createTriageController({
       </div>
 
       <div class="tr-section">
-        <div class="tr-section-head">
-          <span>常用標籤（鍵盤 1–9）</span>
-          <button type="button" class="tr-mini-btn tr-mobile-more-btn" id="tr-more-tags-btn">${icon('search', 'is-xs')}<span>全部 / 新建</span></button>
-        </div>
-        <div class="tr-quick-grid">
-          ${quickTags.map((t, i) => `
-            <button type="button" class="tr-quick-chip ${itemTagSet.has(t.id) ? 'active' : ''}" data-tr-toggle="${escapeHtml(t.id)}">
-              <span class="tr-key-hint">${i + 1}</span>
-              <span class="tr-quick-name">${escapeHtml(t.name)}</span>
-            </button>
-          `).join('')}
-        </div>
+        <div class="tr-section-head"><span>看點備註（給 AI 參考）</span></div>
+        <textarea id="tr-user-note" class="textarea tr-note-ta" rows="2" maxlength="500" placeholder="寫幾句這張圖的看點、神態或形容詞…">${escapeHtml(item.user_note || '')}</textarea>
       </div>
 
       <div class="tr-section tr-desktop-search-sec">
         <div class="search-input-wrap" style="margin-bottom:8px">
           <span class="search-input-icon">${ICONS.search}</span>
-          <input id="tr-tag-search" class="input" type="search" value="${escapeHtml(searchKeyword)}" placeholder="搜尋其他標籤或新建 (按 / 聚焦)…" autocomplete="off">
+          <input id="tr-tag-search" class="input" type="search" value="${escapeHtml(searchKeyword)}" placeholder="搜尋標籤或新建 (按 / 聚焦)…" autocomplete="off">
         </div>
         ${q && !exactExists ? `
           <button type="button" class="tcp-quick-create" id="tr-quick-create">
@@ -378,7 +362,7 @@ export function createTriageController({
           </button>
         ` : ''}
         <div class="tr-extra-grid">
-          ${extraTags.slice(0, 30).map((t) => `
+          ${extraTags.slice(0, 48).map((t) => `
             <button type="button" class="tag-chip ${itemTagSet.has(t.id) ? 'active' : ''}" data-tr-toggle="${escapeHtml(t.id)}">
               <span>${escapeHtml(t.name)}</span>
             </button>
@@ -415,6 +399,23 @@ export function createTriageController({
     });
     panel.querySelector('#tr-strip-ai')?.addEventListener('click', stripAllAiOnCurrent);
     panel.querySelector('#tr-confirm-stay')?.addEventListener('click', () => confirmCurrent({ advance: false }));
+
+    const noteEl = panel.querySelector('#tr-user-note');
+    noteEl?.addEventListener('change', async () => {
+      const item = currentItem();
+      if (!item) return;
+      const nextNote = String(noteEl.value || '').trim();
+      if (nextNote === String(item.user_note || '')) return;
+      try {
+        const res = await api.updateMediaNote(item.id, nextNote);
+        item.user_note = res.user_note;
+        const mainIt = state.items.find((x) => x.id === item.id);
+        if (mainIt) mainIt.user_note = res.user_note;
+        toast('已儲存看點備註');
+      } catch (err) {
+        toast(err?.detail || '備註儲存失敗', true);
+      }
+    });
 
     const searchEl = panel.querySelector('#tr-tag-search');
     searchEl?.addEventListener('input', () => {
@@ -538,8 +539,7 @@ export function createTriageController({
             </div>
             <div class="tr-top-right">
               ${isVideo ? `<button type="button" class="btn btn-ghost btn-sm" id="tr-mute-btn">靜音</button>` : ''}
-              <button type="button" class="btn btn-ghost btn-sm" id="tr-expand-btn" title="文字擴寫 (E)">${icon('sparkle', 'is-sm')}<span>擴寫</span></button>
-              <button type="button" class="btn btn-ghost btn-sm" id="tr-chat-btn">問 AI</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="tr-chat-btn">${icon('flask', 'is-sm')}<span>帶入 AI</span></button>
               <button type="button" class="btn btn-ghost btn-sm tr-help-toggle" id="tr-help-btn" title="快捷鍵說明 (?)">?</button>
             </div>
           </div>
@@ -558,14 +558,13 @@ export function createTriageController({
                 <div class="tr-help-card">
                   <h4>極速整理鍵盤快捷鍵</h4>
                   <div class="tr-help-grid">
-                    <span><kbd>1</kbd>–<kbd>9</kbd> 切換常用標籤</span>
                     <span><kbd>Enter</kbd> / <kbd>Space</kbd> 確認並下一張</span>
                     <span><kbd>→</kbd> / <kbd>J</kbd> 略過下一張</span>
                     <span><kbd>←</kbd> / <kbd>K</kbd> 回上一張</span>
                     <span><kbd>X</kbd> 剝除本圖全部 AI 標</span>
                     <span><kbd>C</kbd> AI 標全轉人工（停留）</span>
                     <span><kbd>/</kbd> 搜尋其他標籤</span>
-                    <span><kbd>E</kbd> 一鍵文字擴寫</span>
+                    <span><kbd>E</kbd> 帶入主頁 AI 對話</span>
                     <span><kbd>Z</kbd> 撤銷上一步</span>
                     <span><kbd>Del</kbd> 進回收區並下一張</span>
                   </div>
@@ -578,7 +577,6 @@ export function createTriageController({
             <div class="tr-controls-body" id="tr-controls-body">${buildControlsHtml(item)}</div>
             <div class="tr-action-bar">
               <button type="button" class="btn btn-danger-mini tr-act-del" id="tr-del-btn" title="移入回收區 (Del)">${ICONS.trash}</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="tr-undo-btn" title="撤銷 (Z)">${ICONS.undo}</button>
               <button type="button" class="btn btn-secondary btn-sm" id="tr-skip-btn">略過</button>
               <button type="button" class="btn btn-primary tr-act-confirm" id="tr-confirm-next-btn">${icon('check', 'is-sm')}<span>確認並下一張</span></button>
             </div>
@@ -608,8 +606,6 @@ export function createTriageController({
     });
     host.querySelector('#tr-confirm-next-btn')?.addEventListener('click', () => confirmCurrent({ advance: true }));
     host.querySelector('#tr-del-btn')?.addEventListener('click', trashCurrent);
-    host.querySelector('#tr-undo-btn')?.addEventListener('click', triggerUndo);
-    host.querySelector('#tr-expand-btn')?.addEventListener('click', () => onOpenExpand?.(item));
     host.querySelector('#tr-chat-btn')?.addEventListener('click', () => onOpenAiChat?.(item));
     host.querySelector('#tr-help-btn')?.addEventListener('click', () => {
       showHelp = !showHelp;
@@ -683,12 +679,6 @@ export function createTriageController({
     const k = e.key;
     if (k === 'Escape') { e.preventDefault(); close(); return; }
     if (k === '?') { e.preventDefault(); showHelp = !showHelp; renderAll(); return; }
-    if (k >= '1' && k <= '9') {
-      const quick = getPinnedQuickTags();
-      const target = quick[Number(k) - 1];
-      if (target) { e.preventDefault(); toggleTagOnCurrent(target.id); }
-      return;
-    }
     if (k === 'Enter') { e.preventDefault(); confirmCurrent({ advance: true }); return; }
     if (k === ' ') {
       e.preventDefault();
@@ -719,7 +709,7 @@ export function createTriageController({
     }
     if (k === 'e' || k === 'E') {
       const it = currentItem();
-      if (it) { e.preventDefault(); onOpenExpand?.(it); }
+      if (it) { e.preventDefault(); close(); onOpenAiChat?.(it); }
       return;
     }
     if (k === 'z' || k === 'Z') {

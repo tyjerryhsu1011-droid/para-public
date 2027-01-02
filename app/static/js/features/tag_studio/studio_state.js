@@ -1,17 +1,13 @@
-// Tag Studio 會話池、背景作業管理、標籤篩選統計與全域狀態匯出
+// Tag Studio 草稿會話池、標籤篩選統計與狀態匯出
 
 import { api } from '../../api.js';
 import { applyTagsPayload, events, state } from '../../core/store.js';
-import { toast } from '../../ui/toast.js';
 
 export const SUBJECTIVE_RE = /(好看|喜歡|最愛|精選|不錯|色情|瑟瑟|很色|推薦|收藏)/;
 
-// 純記憶體會話池（key = tag.id），切標籤／關視窗保留草稿，上鎖時全清
 const studioSessions = new Map();
 const wdDraftStore = new Map();
-let activeStudioTask = null; // { kind: 'draft'|'dry_run', tagId, tagName, abortController, keepAliveTimer }
 let _studioStateListener = null;
-let _mountedStudio = null;
 
 export function getStudioSession(tagId) {
   return studioSessions.get(tagId) || null;
@@ -20,11 +16,7 @@ export function getStudioSession(tagId) {
 export function getOrCreateTagSession(tagId) {
   let s = studioSessions.get(tagId);
   if (!s) {
-    s = {
-      draft: null,
-      dryRunResults: null,
-      anchorOverride: null,
-    };
+    s = { draft: null };
     studioSessions.set(tagId, s);
   }
   return s;
@@ -32,22 +24,6 @@ export function getOrCreateTagSession(tagId) {
 
 export function getWdDraftStore() {
   return wdDraftStore;
-}
-
-export function getActiveStudioTask() {
-  return activeStudioTask;
-}
-
-export function setActiveStudioTask(task) {
-  activeStudioTask = task;
-}
-
-export function getMountedStudio() {
-  return _mountedStudio;
-}
-
-export function setMountedStudio(handle) {
-  _mountedStudio = handle;
 }
 
 export function setTagStudioStateChangeHandler(fn) {
@@ -58,63 +34,18 @@ export function notifyStudioState() {
   _studioStateListener?.();
 }
 
-export function hasRunningTagStudioTask() {
-  return Boolean(activeStudioTask);
-}
-
 export function getTagStudioBadgeState() {
   let hasDraft = false;
   for (const s of studioSessions.values()) {
-    if (s.draft?.dirty || s.dryRunResults) {
+    if (s.draft?.dirty) {
       hasDraft = true;
       break;
     }
   }
   return {
-    streaming: Boolean(activeStudioTask),
+    streaming: false,
     hasContent: hasDraft,
   };
-}
-
-export function stopActiveTagStudioTask({ silent = false, notifyBackend = true } = {}) {
-  if (!activeStudioTask) return false;
-  const task = activeStudioTask;
-  activeStudioTask = null;
-  if (task.keepAliveTimer) {
-    clearInterval(task.keepAliveTimer);
-    task.keepAliveTimer = null;
-  }
-  try { task.abortController?.abort(); } catch { /* 忽略 */ }
-  if (notifyBackend) {
-    api.cancelAiJob().catch(() => {});
-  }
-  notifyStudioState();
-  _mountedStudio?.refreshBanner?.();
-  _mountedStudio?.refreshList?.();
-  _mountedStudio?.refreshDetail?.();
-  if (!silent) {
-    toast(`已停止「${task.tagName}」作業`);
-  }
-  return true;
-}
-
-export function getRunningTagStudioTaskInfo(reopenFn) {
-  if (!activeStudioTask) return null;
-  const task = activeStudioTask;
-  return {
-    label: `「${task.tagName}」${task.kind === 'draft' ? '起草' : '試測'}`,
-    tagId: task.tagId,
-    open: () => reopenFn?.({ initialTagId: task.tagId }),
-    stop: () => stopActiveTagStudioTask({ silent: false, notifyBackend: true }),
-  };
-}
-
-export function resetTagStudioSessions() {
-  stopActiveTagStudioTask({ silent: true, notifyBackend: true });
-  studioSessions.clear();
-  wdDraftStore.clear();
-  _mountedStudio = null;
-  notifyStudioState();
 }
 
 export function normalizeFilterMode(initialFilter) {

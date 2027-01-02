@@ -1,4 +1,4 @@
-// Tag Studio 頂部 WD 進度條、AI 運行橫幅與左側標籤清單渲染
+// Tag Studio 頂部 WD 進度條、背景橫幅與左側標籤清單渲染
 
 import { api, escapeHtml } from '../../api.js';
 import { dom } from '../../core/dom.js';
@@ -9,11 +9,9 @@ import { icon, ICONS } from '../../ui/icons.js';
 import { toast } from '../../ui/toast.js';
 import { formatWdRuleCompact } from '../wd_stats_sheet.js';
 import {
-  getActiveStudioTask,
   getFilteredTags,
   getStatsCounts,
   getStudioSession,
-  stopActiveTagStudioTask,
 } from './studio_state.js';
 
 export function renderWdHeaderAndProgress(wdStatus) {
@@ -65,38 +63,11 @@ export function renderWdHeaderAndProgress(wdStatus) {
   `;
 }
 
-export function renderStudioBanner({
-  activeTagId,
-  mobileView,
-  getExternalBusyTask,
-  onJumpToTag,
-}) {
+export function renderStudioBanner({ getExternalBusyTask } = {}) {
   const root = dom.modalRoot;
   if (!root || state.modalType !== 'tag-studio') return;
-  const guardBadge = root.querySelector('#ts-guard-badge');
   const banner = root.querySelector('#ts-ai-banner');
-  const activeTask = getActiveStudioTask();
-  if (guardBadge) guardBadge.classList.toggle('hidden', !activeTask);
   if (!banner) return;
-
-  if (activeTask) {
-    const actionLbl = activeTask.kind === 'draft' ? '起草中' : '試測中';
-    const isViewingTask = activeTagId === activeTask.tagId && (window.innerWidth >= 960 || mobileView === 'detail');
-    banner.classList.remove('hidden');
-    banner.innerHTML = `
-      <span class="ai-bg-dot"></span>
-      <span>「${escapeHtml(activeTask.tagName)}」${actionLbl}</span>
-      ${!isViewingTask ? '<button type="button" class="btn btn-secondary btn-sm" id="ts-jump-task">前往</button>' : ''}
-      <button type="button" class="btn btn-danger-mini" id="ts-stop-task">停止</button>
-    `;
-    banner.querySelector('#ts-jump-task')?.addEventListener('click', () => {
-      onJumpToTag?.(activeTask.tagId);
-    });
-    banner.querySelector('#ts-stop-task')?.addEventListener('click', () => {
-      stopActiveTagStudioTask({ silent: false, notifyBackend: true });
-    });
-    return;
-  }
 
   const extBusy = typeof getExternalBusyTask === 'function' ? getExternalBusyTask() : null;
   if (extBusy) {
@@ -113,7 +84,7 @@ export function renderStudioBanner({
     });
     banner.querySelector('#ts-stop-ext')?.addEventListener('click', () => {
       extBusy.stop?.();
-      renderStudioBanner({ activeTagId, mobileView, getExternalBusyTask, onJumpToTag });
+      renderStudioBanner({ getExternalBusyTask });
     });
     return;
   }
@@ -144,8 +115,6 @@ export function renderStudioList({
     return;
   }
 
-  const activeTask = getActiveStudioTask();
-
   host.innerHTML = list.map((t) => {
     const isSelected = t.id === activeTagId;
     const wdCompact = formatWdRuleCompact(t.wd_rule);
@@ -158,13 +127,7 @@ export function renderStudioList({
       ? `<span class="ts-badge is-ai">${icon('ai', 'is-xs')}<span>AI ${t.ai_count}</span></span>`
       : '';
     const tagSess = getStudioSession(t.id);
-    const isTaskHere = activeTask && activeTask.tagId === t.id;
-    const liveBadge = isTaskHere
-      ? `<span class="ts-badge is-ai">${activeTask.kind === 'draft' ? '起草中' : '試測中'}</span>`
-      : (tagSess?.draft?.dirty ? '<span class="ts-badge is-warn">未存</span>' : '');
-    const offBadge = !t.is_format_tag && !t.ai_skip_media && !t.ai_enabled
-      ? '<span class="ts-badge is-off">停用</span>'
-      : '';
+    const liveBadge = tagSess?.draft?.dirty ? '<span class="ts-badge is-warn">未存</span>' : '';
 
     return `
       <div class="ts-row ${isSelected ? 'active' : ''}" data-ts-row="${escapeHtml(t.id)}">
@@ -180,7 +143,7 @@ export function renderStudioList({
             <span class="ts-row-count">${t.count}</span>
           </div>
           <div class="ts-row-badges">
-            ${liveBadge}${fmtBadge}${skipBadge}${wdBadge}${aiBadge}${offBadge}
+            ${liveBadge}${fmtBadge}${skipBadge}${wdBadge}${aiBadge}
           </div>
         </div>
         <button type="button" class="ts-pin-btn ${t.pinned ? 'is-pinned' : ''}" data-ts-pin="${escapeHtml(t.id)}" title="釘選" aria-label="釘選">

@@ -1,4 +1,4 @@
-// Para API 客戶端、WebAuthn 工具與隱私輔助函式
+// Para API 客戶端與隱私輔助函式
 
 export const UNTAGGED_ID = '__untagged__';
 
@@ -11,7 +11,7 @@ export function setUnauthorizedHandler(fn) {
   _unauthorizedHandler = fn;
 }
 
-export function beginSuppressAutoLock(timeoutMs = 90000) {
+function beginSuppressAutoLock(timeoutMs = 90000) {
   window.__paraSuppressAutoLock = true;
   if (_suppressTimer) clearTimeout(_suppressTimer);
   _suppressTimer = setTimeout(() => {
@@ -20,7 +20,7 @@ export function beginSuppressAutoLock(timeoutMs = 90000) {
   }, timeoutMs);
 }
 
-export function endSuppressAutoLock(delayMs = 800) {
+function endSuppressAutoLock(delayMs = 800) {
   if (_suppressTimer) {
     clearTimeout(_suppressTimer);
     _suppressTimer = null;
@@ -32,15 +32,6 @@ export function endSuppressAutoLock(delayMs = 800) {
     }, delayMs);
   } else {
     window.__paraSuppressAutoLock = false;
-  }
-}
-
-export async function withAutoLockSuppressed(fn, timeoutMs = 90000) {
-  beginSuppressAutoLock(timeoutMs);
-  try {
-    return await fn();
-  } finally {
-    endSuppressAutoLock(600);
   }
 }
 
@@ -66,7 +57,7 @@ export function armFilePickerSuppression(inputEl) {
   }
 }
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(status, detail) {
     super(detail || `請求失敗 (${status})`);
     this.name = 'ApiError';
@@ -75,7 +66,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch(path, options = {}) {
+async function apiFetch(path, options = {}) {
   const { json, body, headers = {}, method = 'GET', skipAuthHook = false, signal } = options;
   const fetchHeaders = { ...headers };
   let fetchBody = body;
@@ -120,145 +111,6 @@ export async function apiFetch(path, options = {}) {
   return data;
 }
 
-// ── WebAuthn Base64URL <-> ArrayBuffer ─────────────────────────────
-
-export function base64urlToBuffer(b64u) {
-  const norm = String(b64u).replace(/-/g, '+').replace(/_/g, '/');
-  const pad = norm.length % 4 === 0 ? '' : '='.repeat(4 - (norm.length % 4));
-  const binary = atob(norm + pad);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes.buffer;
-}
-
-export function bufferToBase64url(input) {
-  let bytes;
-  if (input instanceof ArrayBuffer) {
-    bytes = new Uint8Array(input);
-  } else if (ArrayBuffer.isView(input)) {
-    bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-  } else {
-    throw new TypeError('不支援的二進位型別');
-  }
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function prepareCreationOptions(opts) {
-  const pub = {
-    ...opts,
-    challenge: base64urlToBuffer(opts.challenge),
-    user: { ...opts.user, id: base64urlToBuffer(opts.user.id) },
-  };
-  if (Array.isArray(opts.excludeCredentials)) {
-    pub.excludeCredentials = opts.excludeCredentials.map((c) => ({ ...c, id: base64urlToBuffer(c.id) }));
-  }
-  return pub;
-}
-
-function prepareRequestOptions(opts) {
-  const pub = { ...opts, challenge: base64urlToBuffer(opts.challenge) };
-  if (Array.isArray(opts.allowCredentials)) {
-    pub.allowCredentials = opts.allowCredentials.map((c) => ({ ...c, id: base64urlToBuffer(c.id) }));
-  }
-  return pub;
-}
-
-function serializeRegistrationCredential(cred) {
-  const resp = cred.response;
-  const out = {
-    id: cred.id,
-    rawId: bufferToBase64url(cred.rawId),
-    type: cred.type,
-    clientExtensionResults: typeof cred.getClientExtensionResults === 'function' ? cred.getClientExtensionResults() : {},
-    response: {
-      attestationObject: bufferToBase64url(resp.attestationObject),
-      clientDataJSON: bufferToBase64url(resp.clientDataJSON),
-    },
-  };
-  if (cred.authenticatorAttachment) out.authenticatorAttachment = cred.authenticatorAttachment;
-  if (typeof resp.getTransports === 'function') {
-    const transports = resp.getTransports();
-    if (Array.isArray(transports) && transports.length > 0) out.response.transports = transports;
-  }
-  return out;
-}
-
-function serializeAuthenticationCredential(cred) {
-  const resp = cred.response;
-  const out = {
-    id: cred.id,
-    rawId: bufferToBase64url(cred.rawId),
-    type: cred.type,
-    clientExtensionResults: typeof cred.getClientExtensionResults === 'function' ? cred.getClientExtensionResults() : {},
-    response: {
-      authenticatorData: bufferToBase64url(resp.authenticatorData),
-      clientDataJSON: bufferToBase64url(resp.clientDataJSON),
-      signature: bufferToBase64url(resp.signature),
-      userHandle: resp.userHandle ? bufferToBase64url(resp.userHandle) : null,
-    },
-  };
-  if (cred.authenticatorAttachment) out.authenticatorAttachment = cred.authenticatorAttachment;
-  return out;
-}
-
-export async function registerPasskeyFlow(name) {
-  if (!window.PublicKeyCredential || !navigator.credentials) {
-    throw new Error('此瀏覽器不支援 Passkey 生物辨識');
-  }
-  const { challenge_key, options } = await apiFetch('/api/auth/passkey/register/options', { method: 'POST' });
-  const publicKey = prepareCreationOptions(options);
-
-  let cred;
-  try {
-    cred = await withAutoLockSuppressed(() => navigator.credentials.create({ publicKey }));
-  } catch (err) {
-    if (err && err.name === 'NotAllowedError') throw new Error('已取消指紋／生物辨識註冊');
-    if (err && err.name === 'InvalidStateError') throw new Error('此裝置已註冊過相同的 Passkey');
-    throw new Error(err?.message || '無法建立 Passkey');
-  }
-  if (!cred) throw new Error('未取得 Passkey 憑證');
-
-  const payload = serializeRegistrationCredential(cred);
-  return apiFetch('/api/auth/passkey/register/verify', {
-    method: 'POST',
-    json: { challenge_key, credential: payload, name: name || guessDeviceName() },
-  });
-}
-
-export async function loginPasskeyFlow() {
-  if (!window.PublicKeyCredential || !navigator.credentials) {
-    throw new Error('此瀏覽器不支援 Passkey 生物辨識');
-  }
-  const { challenge_key, options } = await apiFetch('/api/auth/passkey/login/options', {
-    method: 'POST',
-    skipAuthHook: true,
-  });
-  const publicKey = prepareRequestOptions(options);
-
-  let cred;
-  try {
-    cred = await withAutoLockSuppressed(() => navigator.credentials.get({ publicKey }));
-  } catch (err) {
-    if (err && err.name === 'NotAllowedError') throw new Error('已取消生物辨識解鎖');
-    throw new Error(err?.message || '生物辨識解鎖失敗');
-  }
-  if (!cred) throw new Error('未取得解鎖憑證');
-
-  const payload = serializeAuthenticationCredential(cred);
-  return apiFetch('/api/auth/passkey/login/verify', {
-    method: 'POST',
-    json: { challenge_key, credential: payload },
-    skipAuthHook: true,
-  });
-}
-
 // ── Para REST API ──────────────────────────────────────────────────
 
 export const api = {
@@ -279,34 +131,37 @@ export const api = {
   listDevices: () => apiFetch('/api/auth/devices'),
   revokeDevice: (id) => apiFetch(`/api/auth/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  listPasskeys: () => apiFetch('/api/auth/passkeys'),
-  deletePasskey: (id) => apiFetch(`/api/auth/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-
   // Tags & Tag Studio & Covers
   listTags: (refresh = false) => apiFetch(`/api/tags${refresh ? '?refresh=1' : ''}`),
   createTag: (name) => apiFetch('/api/tags', { method: 'POST', json: { name } }),
   renameTag: (id, name) => apiFetch(`/api/tags/${encodeURIComponent(id)}`, { method: 'PATCH', json: { name } }),
   updateTag: (id, patch) => apiFetch(`/api/tags/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
-  reorderTags: (orders) => apiFetch('/api/tags/reorder', { method: 'PUT', json: { orders } }),
   mergeTags: ({ source_tag_ids, target_tag_id, append_prompt = false }) =>
     apiFetch('/api/tags/merge', { method: 'POST', json: { source_tag_ids, target_tag_id, append_prompt } }),
   clearTagAiLinks: (id) => apiFetch(`/api/tags/${encodeURIComponent(id)}/ai-tags/clear`, { method: 'POST' }),
   confirmTagAiLinks: (id) => apiFetch(`/api/tags/${encodeURIComponent(id)}/ai-tags/confirm`, { method: 'POST' }),
-  clearPromptsBatch: ({ tag_ids = [], all = false, clear_profiles = true } = {}) =>
-    apiFetch('/api/tags/ai-prompts/clear-batch', { method: 'POST', json: { tag_ids, all, clear_profiles } }),
   clearAllAiLinks: ({ reset_scanned = true } = {}) =>
     apiFetch('/api/ai/tags/clear-all', { method: 'POST', json: { reset_scanned } }),
   deleteTag: (id) => apiFetch(`/api/tags/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  // Tag Logic Gates（有 A 就有 B / 有 B 則無 C / A 與 B 互斥）
+  // Tag Logic Gates（複合邏輯門：必備/任一/排除、混用 Camie/WD 詞條、多目標與互斥群組）
   listLogicRules: () => apiFetch('/api/tags/logic-rules'),
   createLogicRule: (payload) => apiFetch('/api/tags/logic-rules', { method: 'POST', json: payload }),
   updateLogicRule: (id, patch) => apiFetch(`/api/tags/logic-rules/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deleteLogicRule: (id) => apiFetch(`/api/tags/logic-rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  applyLogicRules: (dry_run = false) => apiFetch('/api/tags/logic-rules/apply', { method: 'POST', json: { dry_run } }),
+  previewLogicRule: (payload) => apiFetch('/api/tags/logic-rules/preview', { method: 'POST', json: payload }),
+  applyLogicRules: (arg = false) => {
+    const body = (arg && typeof arg === 'object')
+      ? {
+          dry_run: Boolean(arg.dry_run),
+          rule_ids: Array.isArray(arg.rule_ids) ? arg.rule_ids : undefined,
+          preview_limit: Number.isFinite(Number(arg.preview_limit)) ? Number(arg.preview_limit) : undefined,
+        }
+      : { dry_run: Boolean(arg) };
+    return apiFetch('/api/tags/logic-rules/apply', { method: 'POST', json: body });
+  },
 
   // 主頁快捷標籤集合（Saved Tag Collections）
-  listCollections: () => apiFetch('/api/tags/collections'),
   createCollection: (payload) => apiFetch('/api/tags/collections', { method: 'POST', json: payload }),
   updateCollection: (id, patch) => apiFetch(`/api/tags/collections/${encodeURIComponent(id)}`, { method: 'PATCH', json: patch }),
   deleteCollection: (id) => apiFetch(`/api/tags/collections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
@@ -367,6 +222,8 @@ export const api = {
     type = 'all',
     aiFilter = 'all',
     excludeTags = [],
+    wdTags = [],
+    wdMinScore = null,
     seed = null,
     refresh = false,
   } = {}) => {
@@ -379,6 +236,8 @@ export const api = {
     if (aiFilter && aiFilter !== 'all') params.set('ai_filter', aiFilter);
     if (!untagged && Array.isArray(tagIds) && tagIds.length > 0) params.set('tags', tagIds.join(','));
     if (Array.isArray(excludeTags) && excludeTags.length > 0) params.set('exclude_tags', excludeTags.join(','));
+    if (Array.isArray(wdTags) && wdTags.length > 0) params.set('wd_tags', wdTags.join(','));
+    if (wdMinScore !== null && wdMinScore !== undefined) params.set('wd_min_score', String(wdMinScore));
     if (sort === 'random' && seed !== null && seed !== undefined) params.set('seed', String(seed));
     if (refresh) params.set('refresh', '1');
     return apiFetch(`/api/media?${params.toString()}`);
@@ -397,11 +256,15 @@ export const api = {
   },
   deleteMedia: (media_ids) => apiFetch('/api/media/delete', { method: 'POST', json: { media_ids } }),
   recordMediaView: (media_id) => apiFetch(`/api/media/${encodeURIComponent(media_id)}/view`, { method: 'POST' }),
+  updateMediaNote: (media_id, note) =>
+    apiFetch(`/api/media/${encodeURIComponent(media_id)}/note`, { method: 'PATCH', json: { note } }),
   getMediaByIds: (media_ids) => {
     const clean = (Array.isArray(media_ids) ? media_ids : []).filter(Boolean).slice(0, 100);
     if (clean.length === 0) return Promise.resolve({ items: [] });
     return apiFetch(`/api/media/by-ids?ids=${encodeURIComponent(clean.join(','))}`);
   },
+  scanDuplicates: () => apiFetch('/api/media/duplicates'),
+  resolveDuplicates: (payload) => apiFetch('/api/media/duplicates/resolve', { method: 'POST', json: payload }),
 
   // Downloads
   enqueueDownload: (url, tag_ids = []) =>
@@ -426,48 +289,26 @@ export const api = {
   purgeTrash: ({ trash_ids = [], all = false } = {}) =>
     apiFetch('/api/trash/purge', { method: 'POST', json: { trash_ids, all } }),
 
-  // AI Auto-Tagger, Rule Helpers & Text Expansion
+  // AI 引擎狀態、預設提示詞與預設組
   getAiStatus: (health = false) => apiFetch(`/api/ai/status?health=${health ? '1' : '0'}`),
-  getAiPrompts: () => apiFetch('/api/ai/prompts'),
   updateAiPrompts: (prompts) => apiFetch('/api/ai/prompts', { method: 'PUT', json: { prompts } }),
-  appendWritingFewShot: (sample_text) =>
-    apiFetch('/api/ai/prompts/few-shot/append', { method: 'POST', json: { sample_text } }),
-  clearAiCaptions: () => apiFetch('/api/ai/captions/clear', { method: 'POST' }),
-  previewTaggedRescan: (payload) => apiFetch('/api/ai/tagged/preview', { method: 'POST', json: payload }),
-  runAiJob: (payload) => apiFetch('/api/ai/run', { method: 'POST', json: payload }),
   cancelAiJob: () => apiFetch('/api/ai/cancel', { method: 'POST' }),
-  aiTagSingleMedia: (mediaId, refreshCaption = false) =>
-    apiFetch(`/api/ai/media/${encodeURIComponent(mediaId)}${refreshCaption ? '?refresh_caption=1' : ''}`, { method: 'POST' }),
-  updateTagAiPrompt: (tagId, prompt) =>
-    apiFetch(`/api/tags/${encodeURIComponent(tagId)}/ai-prompt`, { method: 'PUT', json: { prompt } }),
-  updateTagAiProfile: (tagId, profile) =>
-    apiFetch(`/api/tags/${encodeURIComponent(tagId)}/ai-profile`, { method: 'PUT', json: { profile } }),
-  learnTagAiProfile: (tagId) =>
-    apiFetch(`/api/tags/${encodeURIComponent(tagId)}/ai-profile/learn`, { method: 'POST' }),
-  updateTagAiSamples: (tagId, pos_media_ids = [], neg_media_ids = []) =>
-    apiFetch(`/api/tags/${encodeURIComponent(tagId)}/ai-samples`, {
-      method: 'PUT',
-      json: { pos_media_ids, neg_media_ids },
-    }),
-  draftTagRule: (tagId, media_ids = [], neg_media_ids = [], { signal } = {}) =>
-    apiFetch(`/api/ai/tags/${encodeURIComponent(tagId)}/draft-rule`, {
-      method: 'POST',
-      json: { media_ids, neg_media_ids },
-      signal,
-    }),
-  dryRunTagRule: (tagId, payload, { signal } = {}) =>
-    apiFetch(`/api/ai/tags/${encodeURIComponent(tagId)}/dry-run`, { method: 'POST', json: payload, signal }),
-  unloadAiModel: () => apiFetch('/api/ai/unload', { method: 'POST' }),
-  listExpansions: (mediaId) => apiFetch(`/api/media/${encodeURIComponent(mediaId)}/expansions`),
-  saveExpansion: (mediaId, { mode, raw_text, keywords = '' }) =>
-    apiFetch(`/api/media/${encodeURIComponent(mediaId)}/expansions`, { method: 'PUT', json: { mode, raw_text, keywords } }),
-  deleteExpansion: (mediaId, mode) =>
-    apiFetch(`/api/media/${encodeURIComponent(mediaId)}/expansions/${encodeURIComponent(mode)}`, { method: 'DELETE' }),
+  listAiPresets: () => apiFetch('/api/ai/presets'),
+  saveAiPreset: (payload) => apiFetch('/api/ai/presets', { method: 'POST', json: payload }),
+  deleteAiPreset: (presetId) => apiFetch(`/api/ai/presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' }),
 
-  // WD-Eva02 全庫特徵萃取、統計與純程式碼秒級分類
+  // WD-Eva02 / Camie 全庫特徵萃取、統計與純程式碼秒級分類
   getWdStatus: () => apiFetch('/api/ai/wd/status'),
-  startWdExtract: ({ force = false, media_ids = [], auto_apply_rules = false } = {}) =>
-    apiFetch('/api/ai/wd/extract', { method: 'POST', json: { force, media_ids, auto_apply_rules } }),
+  getWdLibraryTags: ({ min_score = null, limit = 600 } = {}) => {
+    const params = new URLSearchParams();
+    if (min_score !== null && min_score !== undefined) params.set('min_score', String(min_score));
+    if (limit) params.set('limit', String(limit));
+    const qs = params.toString();
+    return apiFetch(`/api/ai/wd/library-tags${qs ? `?${qs}` : ''}`);
+  },
+  patchWdNoiseFilter: (patch) => apiFetch('/api/ai/wd/noise-filter', { method: 'PATCH', json: patch }),
+  startWdExtract: ({ force = false, media_ids = [], tag_id = null, auto_apply_rules = false } = {}) =>
+    apiFetch('/api/ai/wd/extract', { method: 'POST', json: { force, media_ids, tag_id, auto_apply_rules } }),
   cancelWdExtract: () => apiFetch('/api/ai/wd/extract/cancel', { method: 'POST' }),
   getMediaWdTags: (mediaId) => apiFetch(`/api/ai/wd/media/${encodeURIComponent(mediaId)}`),
   getTagWdStats: (tagId, { min_score = null, limit = 160 } = {}) => {
@@ -510,11 +351,6 @@ export const api = {
       method: 'POST',
       json: { media_ids, only_untagged, tag_ids },
     }),
-
-  // 模型前置提示詞預設組（職業／角色＋描寫聚焦）
-  listAiPresets: () => apiFetch('/api/ai/presets'),
-  saveAiPreset: (payload) => apiFetch('/api/ai/presets', { method: 'POST', json: payload }),
-  deleteAiPreset: (presetId) => apiFetch(`/api/ai/presets/${encodeURIComponent(presetId)}`, { method: 'DELETE' }),
 
   // Settings & Cookies
   getSettings: () => apiFetch('/api/settings'),

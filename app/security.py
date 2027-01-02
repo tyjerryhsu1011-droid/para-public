@@ -3,31 +3,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
-import json
 import secrets
 import threading
 import time
 from typing import Any
-from urllib.parse import urlparse
 
 import qrcode
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import HTTPException, Request, Response
-from webauthn import (
-    generate_authentication_options,
-    generate_registration_options,
-    options_to_json,
-    verify_authentication_response,
-    verify_registration_response,
-)
-from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
-from webauthn.helpers.structs import (
-    AuthenticatorSelectionCriteria,
-    PublicKeyCredentialDescriptor,
-    ResidentKeyRequirement,
-    UserVerificationRequirement,
-)
 
 from app.config import ConfigManager
 from app.db import Database
@@ -37,16 +21,14 @@ DEVICE_COOKIE = "para_device"
 MAX_FAILED_ATTEMPTS = 5
 LOCKOUT_SECONDS = 15 * 60
 PAIRING_TTL_SECONDS = 180
-CHALLENGE_TTL_SECONDS = 120
 DEVICE_COOKIE_MAX_AGE = 365 * 24 * 3600
-# 本機電腦端放寬為僅手動上鎖，避免掛在後台自動分圖時因閒置被踢出
+# 本機電腦端放寬為僅手動上鎖，避免掛在後台作業時因閒置被踢出
 LOCAL_SESSION_TTL_SECONDS = 30 * 24 * 3600
 
 # 寫入節流間隔：大幅消除每個縮圖/API 請求觸發 SQLite 寫入與 SSD fsync
 _SESSION_PERSIST_INTERVAL_SEC = 90.0
 _DEVICE_PERSIST_INTERVAL_SEC = 300.0
 _SESSION_CLEANUP_INTERVAL_SEC = 600.0
-_MAX_CHALLENGES = 128
 
 
 def _sha256_hex(raw: str) -> str:
@@ -59,8 +41,6 @@ class SecurityManager:
         self.db = db
         self.ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
         self._pairing: dict[str, Any] | None = None
-        self._challenges: dict[str, dict[str, Any]] = {}
-        self._challenges_lock = threading.Lock()
         # 純記憶體快取：保護 SSD 壽命並讓認證路徑達亞毫秒零鎖驗證
         self._cache_lock = threading.RLock()
         self._session_cache: dict[str, dict[str, Any]] = {}
@@ -88,25 +68,6 @@ class SecurityManager:
     def is_https_request(self, request: Request) -> bool:
         xfp = request.headers.get("x-forwarded-proto", "").lower()
         return request.url.scheme == "https" or xfp == "https"
-
-    def get_origin_and_rp(self, request: Request) -> tuple[str, str]:
-        host_header = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
-        scheme = "https" if self.is_https_request(request) else "http"
-        if host_header:
-            origin = f"{scheme}://{host_header}"
-            hostname = urlparse(origin).hostname or ""
-            return origin, hostname
-        fallback = self.config.get("tailscale_origin", "")
-        parsed = urlparse(fallback)
-        return fallback, (parsed.hostname or "localhost")
-
-    def can_use_passkey(self, request: Request) -> bool:
-        origin, rp_id = self.get_origin_and_rp(request)
-        if rp_id == "localhost":
-            return True
-        if origin.startswith("https://") and rp_id and not rp_id.replace(".", "").isdigit() and ":" not in rp_id:
-            return True
-        return False
 
     def enforce_network_boundary(self, request: Request) -> str:
         ip = self.extract_client_ip(request)
@@ -622,209 +583,6 @@ class SecurityManager:
         if not sess:
             raise HTTPException(status_code=401, detail="Locked")
         return sess
-
-    # ── WebAuthn / Passkey ─────────────────────────────────────────
-
-    def _cleanup_challenges_locked(self, now: float | None = None) -> None:
-        ts = time.time() if now is None else now
-        expired = [k for k, v in self._challenges.items() if v["expires_at"] < ts]
-        for k in expired:
-            self._challenges.pop(k, None)
-        if len(self._challenges) > _MAX_CHALLENGES:
-            # 逾時以外若仍超過上限，優先淘汰最快過期的挑戰以防記憶體膨脹
-            overflow = len(self._challenges) - _MAX_CHALLENGES
-            oldest = sorted(self._challenges.items(), key=lambda kv: float(kv[1]["expires_at"]))
-            for k, _ in oldest[:overflow]:
-                self._challenges.pop(k, None)
-
-    def _cleanup_challenges(self) -> None:
-        with self._challenges_lock:
-            self._cleanup_challenges_locked()
-
-    def has_passkeys_for_rp(self, rp_id: str) -> bool:
-        with self.db.read() as conn:
-            row = conn.execute("SELECT 1 FROM passkeys WHERE rp_id = ? LIMIT 1", (rp_id,)).fetchone()
-            return row is not None
-
-    def list_passkeys(self) -> list[dict[str, Any]]:
-        with self.db.read() as conn:
-            rows = conn.execute(
-                "SELECT id, name, rp_id, created_at, last_used_at FROM passkeys ORDER BY created_at DESC"
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def delete_passkey(self, passkey_id: str) -> bool:
-        with self.db.session() as conn:
-            cur = conn.execute("DELETE FROM passkeys WHERE id = ?", (passkey_id,))
-            return cur.rowcount > 0
-
-    def begin_passkey_registration(self, request: Request) -> dict[str, Any]:
-        if not self.can_use_passkey(request):
-            raise HTTPException(status_code=400, detail="目前網址不支援生物辨識，請改用 Tailscale HTTPS 或 localhost")
-        origin, rp_id = self.get_origin_and_rp(request)
-        self._cleanup_challenges()
-        with self.db.read() as conn:
-            existing = conn.execute("SELECT credential_id FROM passkeys WHERE rp_id = ?", (rp_id,)).fetchall()
-        exclude = [
-            PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["credential_id"]))
-            for r in existing
-        ]
-        options = generate_registration_options(
-            rp_id=rp_id,
-            rp_name=self.config.get("app_name", "Para"),
-            user_id=b"para-owner",
-            user_name="owner",
-            user_display_name="Owner",
-            authenticator_selection=AuthenticatorSelectionCriteria(
-                resident_key=ResidentKeyRequirement.PREFERRED,
-                user_verification=UserVerificationRequirement.REQUIRED,
-            ),
-            exclude_credentials=exclude,
-        )
-        challenge_key = secrets.token_urlsafe(24)
-        with self._challenges_lock:
-            self._cleanup_challenges_locked()
-            self._challenges[challenge_key] = {
-                "kind": "register",
-                "challenge": options.challenge,
-                "origin": origin,
-                "rp_id": rp_id,
-                "expires_at": time.time() + CHALLENGE_TTL_SECONDS,
-            }
-            if len(self._challenges) > _MAX_CHALLENGES:
-                self._cleanup_challenges_locked()
-        return {
-            "challenge_key": challenge_key,
-            "options": json.loads(options_to_json(options)),
-        }
-
-    def finish_passkey_registration(
-        self,
-        challenge_key: str,
-        credential: dict[str, Any],
-        name: str,
-    ) -> dict[str, Any]:
-        with self._challenges_lock:
-            self._cleanup_challenges_locked()
-            entry = self._challenges.pop(challenge_key, None)
-        if not entry or entry["kind"] != "register":
-            raise HTTPException(status_code=400, detail="註冊驗證已過期，請再試一次")
-        try:
-            verified = verify_registration_response(
-                credential=credential,
-                expected_challenge=entry["challenge"],
-                expected_origin=entry["origin"],
-                expected_rp_id=entry["rp_id"],
-                require_user_verification=True,
-            )
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"生物辨識註冊失敗：{exc}") from exc
-
-        pk_id = f"pk_{secrets.token_hex(8)}"
-        cred_b64 = bytes_to_base64url(verified.credential_id)
-        clean_name = (name or "生物辨識金鑰").strip()[:48] or "生物辨識金鑰"
-        now = time.time()
-        with self.db.session() as conn:
-            conn.execute(
-                """
-                INSERT INTO passkeys (id, credential_id, public_key, sign_count, name, rp_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    pk_id,
-                    cred_b64,
-                    verified.credential_public_key,
-                    verified.sign_count,
-                    clean_name,
-                    entry["rp_id"],
-                    now,
-                ),
-            )
-        return {"ok": True, "id": pk_id, "name": clean_name}
-
-    def begin_passkey_login(self, request: Request) -> dict[str, Any]:
-        if not self.can_use_passkey(request):
-            raise HTTPException(status_code=400, detail="目前網址不支援生物辨識")
-        origin, rp_id = self.get_origin_and_rp(request)
-        self._cleanup_challenges()
-        with self.db.read() as conn:
-            rows = conn.execute("SELECT credential_id FROM passkeys WHERE rp_id = ?", (rp_id,)).fetchall()
-        if not rows:
-            raise HTTPException(status_code=400, detail="尚未註冊生物辨識金鑰")
-        allow = [
-            PublicKeyCredentialDescriptor(id=base64url_to_bytes(r["credential_id"]))
-            for r in rows
-        ]
-        options = generate_authentication_options(
-            rp_id=rp_id,
-            allow_credentials=allow,
-            user_verification=UserVerificationRequirement.REQUIRED,
-        )
-        challenge_key = secrets.token_urlsafe(24)
-        with self._challenges_lock:
-            self._cleanup_challenges_locked()
-            self._challenges[challenge_key] = {
-                "kind": "login",
-                "challenge": options.challenge,
-                "origin": origin,
-                "rp_id": rp_id,
-                "expires_at": time.time() + CHALLENGE_TTL_SECONDS,
-            }
-            if len(self._challenges) > _MAX_CHALLENGES:
-                self._cleanup_challenges_locked()
-        return {
-            "challenge_key": challenge_key,
-            "options": json.loads(options_to_json(options)),
-        }
-
-    def finish_passkey_login(
-        self,
-        request: Request,
-        response: Response,
-        challenge_key: str,
-        credential: dict[str, Any],
-    ) -> dict[str, Any]:
-        ip = self.extract_client_ip(request)
-        client_key = f"passkey:{ip}"
-        self._check_rate_limit(client_key)
-        with self._challenges_lock:
-            self._cleanup_challenges_locked()
-            entry = self._challenges.pop(challenge_key, None)
-        if not entry or entry["kind"] != "login":
-            raise HTTPException(status_code=400, detail="解鎖驗證已過期，請再試一次")
-
-        raw_id = credential.get("id") or credential.get("rawId") or ""
-        with self.db.read() as conn:
-            row = conn.execute(
-                "SELECT id, credential_id, public_key, sign_count FROM passkeys WHERE credential_id = ? AND rp_id = ?",
-                (raw_id, entry["rp_id"]),
-            ).fetchone()
-        if not row:
-            self._record_failure(client_key)
-            raise HTTPException(status_code=401, detail="找不到對應的生物辨識金鑰")
-
-        try:
-            verified = verify_authentication_response(
-                credential=credential,
-                expected_challenge=entry["challenge"],
-                expected_rp_id=entry["rp_id"],
-                expected_origin=entry["origin"],
-                credential_public_key=row["public_key"],
-                credential_current_sign_count=row["sign_count"],
-                require_user_verification=True,
-            )
-        except Exception as exc:
-            self._record_failure(client_key)
-            raise HTTPException(status_code=401, detail=f"生物辨識驗證失敗：{exc}") from exc
-
-        self._clear_failures(client_key)
-        with self.db.session() as conn:
-            conn.execute(
-                "UPDATE passkeys SET sign_count = ?, last_used_at = ? WHERE id = ?",
-                (verified.new_sign_count, time.time(), row["id"]),
-            )
-        self.create_session(request, response)
-        return {"ok": True}
 
 
 def apply_no_store_headers(response: Response) -> None:

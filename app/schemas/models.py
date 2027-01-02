@@ -26,17 +26,6 @@ class NativeUnlockBody(BaseModel):
     biometric_token: str
 
 
-class PasskeyRegisterVerifyBody(BaseModel):
-    challenge_key: str
-    credential: dict[str, Any]
-    name: str = "生物辨識金鑰"
-
-
-class PasskeyLoginVerifyBody(BaseModel):
-    challenge_key: str
-    credential: dict[str, Any]
-
-
 # ── Tags & Covers ──
 class TagNameBody(BaseModel):
     name: str
@@ -93,8 +82,17 @@ class ClearPromptsBatchBody(BaseModel):
 
 class TagLogicRuleCreateBody(BaseModel):
     rule_type: str  # 'implies' | 'excludes' | 'mutex'
-    source_tag_ids: list[str]
-    target_tag_id: str
+    name: str = ""
+    source_tag_ids: list[str] = []
+    any_tag_ids: list[str] = []
+    any_min_count: int = 1
+    not_tag_ids: list[str] = []
+    wd_must: list[str] = []
+    wd_any: list[str] = []
+    wd_not: list[str] = []
+    wd_min_score: float = 0.35
+    target_tag_id: str | None = None
+    target_tag_ids: list[str] = []
     enabled: bool = True
     apply_to_manual: bool = True
     apply_to_ai: bool = True
@@ -104,10 +102,40 @@ class TagLogicRulePatchBody(BaseModel):
     enabled: bool | None = None
     apply_to_manual: bool | None = None
     apply_to_ai: bool | None = None
+    rule_type: str | None = None
+    name: str | None = None
+    source_tag_ids: list[str] | None = None
+    any_tag_ids: list[str] | None = None
+    any_min_count: int | None = None
+    not_tag_ids: list[str] | None = None
+    wd_must: list[str] | None = None
+    wd_any: list[str] | None = None
+    wd_not: list[str] | None = None
+    wd_min_score: float | None = None
+    target_tag_id: str | None = None
+    target_tag_ids: list[str] | None = None
+
+
+class TagLogicPreviewBody(BaseModel):
+    rule_type: str
+    name: str = ""
+    source_tag_ids: list[str] = []
+    any_tag_ids: list[str] = []
+    any_min_count: int = 1
+    not_tag_ids: list[str] = []
+    wd_must: list[str] = []
+    wd_any: list[str] = []
+    wd_not: list[str] = []
+    wd_min_score: float = 0.35
+    target_tag_id: str | None = None
+    target_tag_ids: list[str] = []
+    preview_limit: int = 36
 
 
 class TagLogicApplyBody(BaseModel):
     dry_run: bool = False
+    rule_ids: list[str] = []
+    preview_limit: int = 36
 
 
 class ClearAllAILinksBody(BaseModel):
@@ -172,6 +200,20 @@ class DeleteMediaBody(BaseModel):
     media_ids: list[str]
 
 
+class MediaNoteBody(BaseModel):
+    note: str = ""
+
+
+class DuplicateResolveGroup(BaseModel):
+    keep_id: str
+    delete_ids: list[str] = []
+
+
+class ResolveDuplicatesBody(BaseModel):
+    groups: list[DuplicateResolveGroup] = []
+    merge_tags: bool = True
+
+
 # ── Downloads & Trash ──
 class DownloadRequestBody(BaseModel):
     url: str
@@ -200,6 +242,7 @@ class SettingsPatchBody(BaseModel):
     local_self_ips: list[str] | None = None
     thumb_preview_mode: str | None = None
     thumb_blur_level: str | None = None
+    download_dedup_enabled: bool | None = None
     ai_enabled: bool | None = None
     ai_auto_threshold: int | None = None
     ai_model: str | None = None
@@ -280,6 +323,7 @@ class AIStoryAlchemyStreamBody(BaseModel):
     messages: list[AIChatMessage] = []
     tag_ids: list[str] = []
     length: str = "medium"  # 'short' | 'medium' | 'long'
+    word_limit: int | None = None
     media_id: str | None = None
     image_base64: str | None = None
     include_wd_hints: bool = True
@@ -327,11 +371,27 @@ class PromptPresetBody(BaseModel):
     engine: dict[str, Any] | None = None
 
 
-# ── WD-Eva02 Pure-Code Feature Rules ──
+# ── WD-Eva02 / Camie Pure-Code Feature Rules ──
 class WDExtractBody(BaseModel):
     force: bool = False
     media_ids: list[str] = []
+    tag_id: str | None = None
     auto_apply_rules: bool = False
+
+
+class WDNoiseFilterPatchBody(BaseModel):
+    hide_characters: bool | None = None
+    hide_ratings: bool | None = None
+    hide_censor: bool | None = None
+    hide_background: bool | None = None
+    hide_hair: bool | None = None
+    hide_eyes: bool | None = None
+    hide_people: bool | None = None
+    hide_censor_meta: bool | None = None
+    hide_appearance: bool | None = None
+    ignored_tags: list[str] | None = None
+    add_tags: list[str] = []
+    remove_tags: list[str] = []
 
 
 class WDRuleBody(BaseModel):

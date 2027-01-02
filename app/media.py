@@ -20,6 +20,7 @@ from app.infra.fs_utils import (
 )
 from app.infra.media_codec import parse_ffmpeg_video_meta as _parse_ffmpeg_video_meta
 from app.services.media_collections import MediaCollectionService
+from app.services.media_dedup import MediaDedupService
 from app.services.media_query import MediaQueryService
 from app.services.media_sync import MediaSyncService
 from app.services.media_tags import MediaTagService
@@ -110,6 +111,12 @@ class MediaService:
             unlink_thumb_fn=self.thumb_svc.unlink_thumb_if_unused,
             evict_mem_cache=self.thumb_svc.mem_cache.evict_id,
             clear_pending_views_fn=self.query_svc.clear_pending_views,
+        )
+        self.dedup_svc = MediaDedupService(
+            config,
+            db,
+            self._sync_lock,
+            trash_items_fn=self.trash_svc.trash_items_detailed,
         )
 
     def shutdown(self) -> None:
@@ -218,21 +225,19 @@ class MediaService:
     def create_logic_rule(
         self,
         rule_type: str,
-        source_tag_ids: list[str],
-        target_tag_id: str,
-        *,
-        enabled: bool = True,
-        apply_to_manual: bool = True,
-        apply_to_ai: bool = True,
+        source_tag_ids: list[str] | None,
+        target_tag_id: str | None = None,
+        **kwargs: Any,
     ) -> dict[str, Any]:
         return self.logic_svc.create_rule(
             rule_type,
             source_tag_ids,
             target_tag_id,
-            enabled=enabled,
-            apply_to_manual=apply_to_manual,
-            apply_to_ai=apply_to_ai,
+            **kwargs,
         )
+
+    def preview_logic_rule(self, **kwargs: Any) -> dict[str, Any]:
+        return self.logic_svc.preview_rule_draft(**kwargs)
 
     def update_logic_rule(self, rule_id: str, **kwargs: Any) -> dict[str, Any]:
         return self.logic_svc.update_rule(rule_id, **kwargs)
@@ -240,8 +245,17 @@ class MediaService:
     def delete_logic_rule(self, rule_id: str) -> dict[str, Any]:
         return self.logic_svc.delete_rule(rule_id)
 
-    def apply_logic_rules(self, dry_run: bool = False) -> dict[str, Any]:
-        return self.logic_svc.apply_rules_to_library(dry_run=dry_run)
+    def apply_logic_rules(
+        self,
+        dry_run: bool = False,
+        rule_ids: list[str] | None = None,
+        preview_limit: int = 36,
+    ) -> dict[str, Any]:
+        return self.logic_svc.apply_rules_to_library(
+            dry_run=dry_run,
+            rule_ids=rule_ids,
+            preview_limit=preview_limit,
+        )
 
     # ── Query & Tagging ──
     def query_media(self, **kwargs: Any) -> dict[str, Any]:
@@ -255,6 +269,9 @@ class MediaService:
 
     def record_media_view(self, media_id: str) -> dict[str, Any]:
         return self.query_svc.record_media_view(media_id)
+
+    def update_media_note(self, media_id: str, note: str) -> dict[str, Any]:
+        return self.query_svc.tag_ops.update_media_note(media_id, note)
 
     def set_item_tags(self, media_id: str, tag_ids: list[str], **kwargs: Any) -> dict[str, Any]:
         return self.query_svc.set_item_tags(media_id, tag_ids, **kwargs)
@@ -377,3 +394,18 @@ class MediaService:
 
     def purge_trash(self, trash_ids: list[str] | None = None, purge_all: bool = False) -> int:
         return self.trash_svc.purge_trash(trash_ids=trash_ids, purge_all=purge_all)
+
+    # ── Exact Deduplication ──
+    def find_exact_duplicate_for_path(self, src_path: Path) -> tuple[str | None, str]:
+        return self.dedup_svc.find_exact_duplicate_for_path(src_path)
+
+    def scan_exact_duplicates(self) -> dict[str, Any]:
+        return self.dedup_svc.scan_exact_duplicates()
+
+    def resolve_duplicates(
+        self,
+        groups: list[dict[str, Any]],
+        *,
+        merge_tags: bool = True,
+    ) -> dict[str, Any]:
+        return self.dedup_svc.resolve_duplicates(groups, merge_tags=merge_tags)

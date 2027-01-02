@@ -1,12 +1,10 @@
-// 系統與安全設定抽屜（預覽模式、Passkey、配對、Cookie、回收區、自動上鎖、主密碼）
+// 系統與安全設定抽屜（預覽模式、配對、Cookie、查重、回收區、自動上鎖、主密碼）
 
 import {
   api,
   armFilePickerSuppression,
   escapeHtml,
   formatTimeShort,
-  guessDeviceName,
-  registerPasskeyFlow,
 } from '../api.js';
 import { dom, IS_NATIVE_APP } from '../core/dom.js';
 import { closeModal, confirmDanger, openModal } from '../core/modal_manager.js';
@@ -14,14 +12,12 @@ import { events, state } from '../core/store.js';
 import { refreshAllVisibleThumbsForModeChange } from '../core/thumb_cache.js';
 import { icon, ICONS } from '../ui/icons.js';
 import { toast } from '../ui/toast.js';
+import { openDuplicatesSubmodal } from './duplicates_sheet.js';
 import { openTrashSubmodal } from './trash_sheet.js';
 
 let pairCountdownTimer = null;
 
-// AI 區塊已移出設定抽屜，保留空函式供既有呼叫端向下相容
-export function updateAiLiveBoxInSettings() {}
-
-export async function openSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter } = {}) {
+export async function openSettingsSheet({ onOpenAiCenter } = {}) {
   openModal('settings', `
     <div class="sheet">
       <div class="sheet-header">
@@ -39,29 +35,24 @@ export async function openSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenA
     }
   });
 
-  await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
+  await refreshSettingsSheet({ onOpenAiCenter });
 }
 
-async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter } = {}) {
+async function refreshSettingsSheet({ onOpenAiCenter } = {}) {
   const body = dom.modalRoot.querySelector('#settings-body');
   if (!body) return;
 
   let settings;
-  let passkeys = [];
   let devices = [];
-  let authStatus = state.auth;
 
   try {
-    const [s, pk, dev, st] = await Promise.all([
+    const [s, dev, st] = await Promise.all([
       api.getSettings(),
-      IS_NATIVE_APP ? Promise.resolve({ passkeys: [] }) : api.listPasskeys(),
       api.listDevices(),
       api.getAuthStatus(),
     ]);
     settings = s;
-    passkeys = pk.passkeys || [];
     devices = dev.devices || [];
-    authStatus = st;
     state.auth = st;
     state.thumbPreviewMode = s.thumb_preview_mode || 'blur';
     state.thumbBlurLevel = s.thumb_blur_level || 'medium';
@@ -81,7 +72,7 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
     ${typeof onOpenAiCenter === 'function' ? `
       <section class="section-block st-nav-block">
         <button type="button" class="st-nav-link" id="st-open-ai-center">
-          <span class="ico-row">${icon('ai', 'is-sm')}<span>AI 設定與模型</span></span>
+          <span class="ico-row">${icon('ai', 'is-sm')}<span>AI 設定與引擎</span></span>
           ${icon('chevronRight', 'is-sm')}
         </button>
       </section>
@@ -104,28 +95,6 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
         </div>
       </div>
     </section>
-
-    ${!IS_NATIVE_APP ? `
-      <section class="section-block">
-        <div class="section-head">
-          <h3 class="section-title">指紋解鎖 (Passkey)</h3>
-          <button type="button" class="btn btn-primary btn-sm" id="st-add-passkey" ${authStatus.can_use_passkey ? '' : 'disabled'}>新增</button>
-        </div>
-        ${!authStatus.can_use_passkey ? `<p class="form-hint" style="margin-bottom:8px">需 localhost 或 HTTPS</p>` : ''}
-        ${passkeys.length === 0
-          ? `<div class="form-hint">尚未註冊</div>`
-          : passkeys.map((pk) => `
-              <div class="list-row">
-                <div class="list-row-main">
-                  <div class="list-row-title">${escapeHtml(pk.name)}</div>
-                  <div class="list-row-sub">${escapeHtml(pk.rp_id)} · ${formatTimeShort(pk.created_at)}</div>
-                </div>
-                <button type="button" class="btn btn-danger-mini" data-del-pk="${escapeHtml(pk.id)}" data-pk-name="${escapeHtml(pk.name)}">刪除</button>
-              </div>
-            `).join('')
-        }
-      </section>
-    ` : ''}
 
     ${settings.has_android_apk && !IS_NATIVE_APP ? `
       <section class="section-block">
@@ -173,6 +142,16 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
       <div id="st-cookie-paste-box" class="hidden">
         <textarea id="st-cookie-text" class="textarea" placeholder="# Netscape HTTP Cookie File..."></textarea>
         <button type="button" class="btn btn-primary btn-sm" id="st-cookie-save-text" style="margin-top:8px">儲存</button>
+      </div>
+    </section>
+
+    <section class="section-block">
+      <div class="section-head" style="margin-bottom:0">
+        <div>
+          <h3 class="section-title">重複檔案查重</h3>
+          <div class="form-hint">比對完全相同檔案 · 新下載自動去重：${settings.download_dedup_enabled !== false ? '開啟' : '關閉'}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="st-open-duplicates">掃描查重</button>
       </div>
     </section>
 
@@ -234,9 +213,13 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
               <input id="st-ollama-models" class="input" type="text" value="${escapeHtml(settings.ai_ollama_models_dir || '')}" placeholder="${escapeHtml(settings.ollama_models_dir_resolved || '~/.ollama/models')}">
             </div>
             <div class="field">
-              <label class="field-label" for="st-wd-dir">WD-Eva02 模型資料夾</label>
+              <label class="field-label" for="st-wd-dir">WD / Camie 模型資料夾</label>
               <input id="st-wd-dir" class="input" type="text" value="${escapeHtml(settings.ai_wd_model_dir || '')}" placeholder="${escapeHtml(settings.ai_wd_model_dir_resolved || './models/wd-eva02-large-tagger-v3')}">
             </div>
+            <label class="ts-switch" style="margin:6px 0 10px">
+              <input type="checkbox" id="st-auto-start-ollama" ${settings.ai_auto_start_ollama ? 'checked' : ''}>
+              <span>使用 AI 時自動喚醒本機 Ollama</span>
+            </label>
             <button type="submit" class="btn btn-primary btn-sm btn-block">儲存本機與遠端設定</button>
           </form>
         </details>
@@ -259,6 +242,7 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
       try {
         await api.patchSettings({ thumb_preview_mode: m });
         state.thumbPreviewMode = m;
+        dom.appRoot.classList.toggle('is-preview-blur', m !== 'clear');
         body.querySelectorAll('[data-prev-mode]').forEach((b) => b.classList.toggle('active', b.dataset.prevMode === m));
         body.querySelector('#st-blur-lvl-wrap')?.classList.toggle('hidden', m !== 'blur');
         refreshAllVisibleThumbsForModeChange();
@@ -281,37 +265,6 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
         toast('已更新霧化強度');
       } catch (err) {
         toast(err.detail || '切換失敗', true);
-      }
-    });
-  });
-
-  body.querySelector('#st-add-passkey')?.addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    try {
-      await registerPasskeyFlow(guessDeviceName());
-      toast('已新增 Passkey');
-      await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
-    } catch (err) {
-      toast(err.detail || err.message || '新增失敗', true);
-      btn.disabled = false;
-    }
-  });
-
-  body.querySelectorAll('[data-del-pk]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const ok = await confirmDanger({
-        title: `移除「${btn.dataset.pkName || '金鑰'}」？`,
-        message: '移除後將改用主密碼解鎖。',
-        confirmText: '移除',
-      });
-      if (!ok) return;
-      try {
-        await api.deletePasskey(btn.dataset.delPk);
-        toast('已移除金鑰');
-        await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
-      } catch (err) {
-        toast(err.detail || '移除失敗', true);
       }
     });
   });
@@ -362,7 +315,7 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
       try {
         await api.revokeDevice(btn.dataset.delDev);
         toast('已撤銷裝置');
-        await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
+        await refreshSettingsSheet({ onOpenAiCenter });
       } catch (err) {
         toast(err.detail || '撤銷失敗', true);
       }
@@ -377,7 +330,7 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
     try {
       await api.saveCookiesFile(file);
       toast('已匯入 Cookie');
-      await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
+      await refreshSettingsSheet({ onOpenAiCenter });
     } catch (err) {
       toast(err.detail || '匯入失敗', true);
     }
@@ -391,7 +344,7 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
     try {
       await api.saveCookiesText(content);
       toast('已儲存 Cookie');
-      await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
+      await refreshSettingsSheet({ onOpenAiCenter });
     } catch (err) {
       toast(err.detail || '儲存失敗', true);
     }
@@ -406,12 +359,13 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
     try {
       await api.deleteCookies();
       toast('已清除 Cookie');
-      await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
+      await refreshSettingsSheet({ onOpenAiCenter });
     } catch (err) {
       toast(err.detail || '清除失敗', true);
     }
   });
 
+  body.querySelector('#st-open-duplicates')?.addEventListener('click', () => openDuplicatesSubmodal({ useSubmodal: true }));
   body.querySelector('#st-open-trash')?.addEventListener('click', () => openTrashSubmodal());
 
   body.querySelectorAll('[data-idle-sec]').forEach((btn) => {
@@ -439,11 +393,12 @@ async function refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCen
       ai_ollama_bin: body.querySelector('#st-ollama-bin')?.value.trim() ?? '',
       ai_ollama_models_dir: body.querySelector('#st-ollama-models')?.value.trim() ?? '',
       ai_wd_model_dir: body.querySelector('#st-wd-dir')?.value.trim() ?? '',
+      ai_auto_start_ollama: Boolean(body.querySelector('#st-auto-start-ollama')?.checked),
     };
     try {
       await api.patchSettings(payload);
       toast('已儲存本機與遠端設定');
-      await refreshSettingsSheet({ onOpenTagStudio, onOpenAiChat, onOpenAiCenter });
+      await refreshSettingsSheet({ onOpenAiCenter });
     } catch (err) {
       toast(err.detail || '儲存失敗', true);
     }

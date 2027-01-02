@@ -2,7 +2,7 @@
 
 安全原則：
 - 全程僅使用隔離的 tmp_path 暫存目錄與記憶體合成純色假圖，絕不觸碰任何真實媒體庫。
-- 在 手機緊湊(360x800)、標準(390x844)、寬(412x915)與桌機(1280x800) 視口下，
+- 在 10 組手機、平板、筆電與桌機視口下，
   自動驗證所有主要畫面與彈窗的可見按鈕不超出視口、不被遮擋、不折成直排、無異常水平溢位。
 """
 from __future__ import annotations
@@ -247,8 +247,16 @@ def _audit_screen(
       if (!clippedByScroller && r.left >= 0 && r.right <= vw && r.top >= 0 && r.bottom <= vh && !btn.disabled) {{
         const hit = document.elementFromPoint(cx, cy);
         if (hit && hit !== btn && !btn.contains(hit) && !hit.contains(btn)) {{
-          const hitDesc = (hit.id || (typeof hit.className === 'string' ? hit.className : hit.tagName) || '').toString().slice(0, 40);
-          issues.push(`btn_occluded: ${{label}} hit=${{hitDesc}}`);
+          // 可捲動主內容區底部邊緣落在固定底欄後方的元素屬正常捲動裁切，非排版遮擋
+          const underFixedBar = Boolean(
+            btn.closest('#content')
+            && hit.closest('#bottom-bar, #topbar')
+            && document.documentElement.scrollHeight > vh + 4
+          );
+          if (!underFixedBar) {{
+            const hitDesc = (hit.id || (typeof hit.className === 'string' ? hit.className : hit.tagName) || '').toString().slice(0, 40);
+            issues.push(`btn_occluded: ${{label}} hit=${{hitDesc}}`);
+          }}
         }}
       }}
 
@@ -316,7 +324,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
         app.state.media.sync_library(force=True)
         long_tag_names = [
             "超長測試標籤名稱用來驗證手機窄螢幕不會把右側星星按鈕擠出畫面外",
-            "過膝黑絲與百褶裙超長複合分類名稱測試",
+            "遠景晨霧山景與湖畔倒影超長複合分類名稱測試",
             "日系二次元高解析插畫風格",
             "仰角構圖特寫",
             "雙馬尾",
@@ -512,7 +520,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
         for vp_name, vw, vh, font_scale in viewports:
             cdp.call(
                 "Emulation.setDeviceMetricsOverride",
-                {"width": vw, "height": vh, "deviceScaleFactor": 2 if vw < 1024 else 1, "mobile": vw < 960},
+                {"width": vw, "height": vh, "deviceScaleFactor": 2, "mobile": vw < 960},
             )
             cdp.call("Page.navigate", {"url": f"{base_url}/?vp={vp_name}"})
             time.sleep(0.8)
@@ -528,7 +536,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                 """
             )
             time.sleep(1.1)
-            # 模擬 Android 系統字體縮放（模擬手機系統較大字體）
+            # 模擬 Android 系統字體縮放（中偏大字體）
             cdp.eval_js(f"document.documentElement.style.fontSize = '{int(round(15 * font_scale))}px';")
             time.sleep(0.25)
 
@@ -541,9 +549,17 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                 if (!document.querySelector('#tb-add-btn')) bad.push('missing_home_top_add_btn');
                 if (!document.querySelector('#tb-ai-center-btn')) bad.push('missing_home_ai_center_btn');
                 if (document.querySelector('#home-collections-row')) bad.push('old_collections_row_should_be_removed');
+                if (document.querySelector('.dock-primary-btn')) bad.push('dock_primary_pill_should_be_removed');
+                for (const b of document.querySelectorAll('#bottom-bar .dock-btn')) {
+                  if ((b.innerText || '').trim().length > 0) bad.push(`dock_btn_should_be_icon_only id=${b.id} txt=${b.innerText.trim()}`);
+                }
                 const colCard = document.querySelector('.category-grid .cat-card.is-collection');
                 const tagCard = document.querySelector('.category-grid .cat-card[data-tag-id]');
                 if (!colCard) bad.push('missing_collection_grid_card');
+                if (tagCard) {
+                  const rad = parseFloat(getComputedStyle(tagCard).borderTopLeftRadius || '0');
+                  if (rad > 6) bad.push(`cat_card_radius_too_large rad=${rad}`);
+                }
                 if (colCard && tagCard) {
                   const cr = colCard.getBoundingClientRect();
                   const tr = tagCard.getBoundingClientRect();
@@ -563,11 +579,47 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                     }
                   }
                 }
+                if (window.innerWidth >= 960) {
+                  const bar = document.querySelector('#bottom-bar');
+                  const br = bar?.getBoundingClientRect();
+                  if (!br || br.bottom < window.innerHeight - 2 || br.height > 80) {
+                    bad.push(`desktop_bottom_bar_invalid rect=${br ? `${Math.round(br.top)},${Math.round(br.width)},${Math.round(br.height)}` : 'null'}`);
+                  }
+                  const unt = document.querySelector('#untagged-card')?.getBoundingClientRect();
+                  const aiB = document.querySelector('#home-ai-review-banner')?.getBoundingClientRect();
+                  const allB = document.querySelector('#all-media-btn')?.getBoundingClientRect();
+                  if (unt && aiB && Math.abs(unt.top - aiB.top) > 4) {
+                    bad.push(`desktop_summary_not_inline untTop=${Math.round(unt.top)} aiTop=${Math.round(aiB.top)}`);
+                  }
+                  if (unt && allB && Math.abs(unt.top - allB.top) > 4) {
+                    bad.push(`desktop_all_not_inline untTop=${Math.round(unt.top)} allTop=${Math.round(allB.top)}`);
+                  }
+                  if (allB && Math.abs(allB.right - document.documentElement.clientWidth) > 3) {
+                    bad.push(`desktop_summary_right_gap allRight=${Math.round(allB.right)} vw=${document.documentElement.clientWidth}`);
+                  }
+                  if (allB && allB.width < 220) {
+                    bad.push(`desktop_all_too_narrow allW=${Math.round(allB.width)}`);
+                  }
+                }
                 return bad;
                 """
             )
             rep_home["issues"].extend(home_checks or [])
             reports.append(rep_home)
+            if save_screenshots_dir and vp_name in ("pixel_std_393", "desktop_1280"):
+                cdp.screenshot(save_screenshots_dir / f"{vp_name}_home.png")
+                if vp_name == "desktop_1280":
+                    cdp.call(
+                        "Emulation.setDeviceMetricsOverride",
+                        {"width": 1920, "height": 1080, "deviceScaleFactor": 1, "mobile": False},
+                    )
+                    time.sleep(0.25)
+                    cdp.screenshot(save_screenshots_dir / "desktop_1920_home.png")
+                    cdp.call(
+                        "Emulation.setDeviceMetricsOverride",
+                        {"width": vw, "height": vh, "deviceScaleFactor": 2, "mobile": False},
+                    )
+                    time.sleep(0.2)
 
             # 1b. 集合格位左手側選單（驗證編輯條件、自訂封面與刪除）與集合封面編輯器
             cdp.eval_js("document.querySelector('.cat-card.is-collection [data-col-menu]')?.click();")
@@ -582,14 +634,47 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             )
             cdp.eval_js("document.querySelector('#ca-cover')?.click();")
             time.sleep(0.45)
-            reports.append(
-                _audit_screen(
-                    cdp,
-                    f"{vp_name}:collection_cover_editor",
-                    root_selector="#submodal-root .sheet",
-                    require_selector="#ce-save-btn",
-                )
+            rep_cover = _audit_screen(
+                cdp,
+                f"{vp_name}:collection_cover_editor",
+                root_selector="#submodal-root .sheet",
+                require_selector="#ce-save-btn",
             )
+            cover_fill = cdp.eval_js(
+                """
+                const bad = [];
+                const panel = document.querySelector('#ce-tab-panel');
+                const footer = document.querySelector('#submodal-root .sheet-footer');
+                if (panel && footer) {
+                  const pr = panel.getBoundingClientRect();
+                  const fr = footer.getBoundingClientRect();
+                  if (fr.top - pr.bottom > 24) {
+                    bad.push(`cover_panel_bottom_gap gap=${Math.round(fr.top - pr.bottom)}`);
+                  }
+                }
+                // 模擬 40 張大量縮圖注入，確認捲動層與 Grid 分離後每張仍維持標準 1:1 正方形絕不被壓扁
+                const grid = document.querySelector('#ce-tab-panel .cover-picker-grid');
+                const firstItem = grid?.querySelector('.cover-pick-item');
+                if (grid && firstItem) {
+                  const clones = [];
+                  for (let i = 0; i < 39; i++) {
+                    const c = firstItem.cloneNode(true);
+                    grid.appendChild(c);
+                    clones.push(c);
+                  }
+                  const r = firstItem.getBoundingClientRect();
+                  if (r.width < 40 || Math.abs(r.width - r.height) > 2) {
+                    bad.push(`cover_pick_item_squished w=${Math.round(r.width)} h=${Math.round(r.height)}`);
+                  }
+                  clones.forEach((c) => c.remove());
+                }
+                return bad;
+                """
+            )
+            rep_cover["issues"].extend(cover_fill or [])
+            reports.append(rep_cover)
+            if save_screenshots_dir and vp_name == "desktop_1280":
+                cdp.screenshot(save_screenshots_dir / "desktop_1280_cover_editor.png")
             cdp.eval_js("document.querySelector('#ce-close-btn')?.click();")
             time.sleep(0.2)
 
@@ -609,8 +694,8 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
-            # 2. 標籤管理中心 - 清單頁（重點驗證長標籤名、星星按鈕與頂欄）
-            cdp.eval_js("document.querySelector('#tb-tag-studio-btn')?.click();")
+            # 2. 標籤管理中心 - 清單頁（第 9 項已將首頁「標籤」移至底部 Dock）
+            cdp.eval_js("document.querySelector('#bb-tag-studio-btn')?.click();")
             time.sleep(0.55)
             rep_ts = _audit_screen(
                 cdp,
@@ -640,7 +725,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             )
             rep_ts["issues"].extend(pin_check or [])
             reports.append(rep_ts)
-            if save_screenshots_dir and vp_name in ("phone_narrow_360", "phone_ios_390"):
+            if save_screenshots_dir and vp_name in ("pixel_compact_360", "pixel_std_393"):
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_tag_studio_list.png")
 
             # 3. 標籤管理中心 - 詳情頁預設直接顯示內嵌 WD 特徵統計與縮圖預覽
@@ -654,7 +739,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                     require_selector=".ts-detail .wd-feat-row",
                 )
             )
-            if save_screenshots_dir and vp_name == "phone_narrow_360":
+            if save_screenshots_dir and vp_name == "pixel_compact_360":
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_tag_studio_detail.png")
 
             # 3a. 點縮圖開啟內嵌 WD 單圖詞條檢視浮層
@@ -671,33 +756,27 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-wd-insp-close]')?.click();")
             time.sleep(0.2)
 
-            # 3b. 切換到「煉丹描寫」分頁並展開折疊舊版區塊 → 開啟標準樣本選圖子彈窗
+            # 3b. 切換到「詞條描寫」分頁：驗證三欄描寫正常渲染，且舊版視覺分類折疊區與樣本選圖已移除
             cdp.eval_js("document.querySelector('[data-ts-tab=\"prompt\"]')?.click();")
             time.sleep(0.25)
-            cdp.eval_js("const d = document.querySelector('.ts-adv-legacy'); if (d) d.open = true;")
-            time.sleep(0.15)
-            reports.append(
-                _audit_screen(
-                    cdp,
-                    f"{vp_name}:tag_studio_writing_tab",
-                    root_selector=".ts-sheet",
-                    require_selector="#tsd-inc",
-                )
+            rep_ts_prompt = _audit_screen(
+                cdp,
+                f"{vp_name}:tag_studio_writing_tab",
+                root_selector=".ts-sheet",
+                require_selector="#tsd-inc",
             )
-            cdp.eval_js("document.querySelector('#tsd-pick-samples-btn')?.click();")
-            time.sleep(0.5)
-            cdp.eval_js("document.querySelector('.ts-sp-tile')?.click();")
-            time.sleep(0.2)
-            reports.append(
-                _audit_screen(
-                    cdp,
-                    f"{vp_name}:tag_samples_picker",
-                    root_selector=".ts-sp-sheet",
-                    require_selector=".ts-sp-tile.is-pos",
-                )
+            ts_prompt_chk = cdp.eval_js(
+                """
+                const bad = [];
+                if (!document.querySelector('#tsd-exc')) bad.push('missing_tsd_exc');
+                if (!document.querySelector('#tsd-nts')) bad.push('missing_tsd_nts');
+                if (document.querySelector('.ts-adv-legacy')) bad.push('legacy_vlm_block_should_be_removed');
+                if (document.querySelector('#tsd-pick-samples-btn')) bad.push('samples_picker_btn_should_be_removed');
+                return bad;
+                """
             )
-            cdp.eval_js("document.querySelector('[data-close-submodal]')?.click();")
-            time.sleep(0.2)
+            rep_ts_prompt["issues"].extend(ts_prompt_chk or [])
+            reports.append(rep_ts_prompt)
 
             # 4. 標籤邏輯門子彈窗
             cdp.eval_js("document.querySelector('#ts-logic-rules-btn')?.click();")
@@ -710,7 +789,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                     require_selector="#lg-create-form",
                 )
             )
-            if save_screenshots_dir and vp_name == "phone_narrow_360":
+            if save_screenshots_dir and vp_name == "pixel_compact_360":
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_logic_rules.png")
 
             # 關閉兩層彈窗回到首頁
@@ -751,18 +830,45 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             )
             rep_all["issues"].extend(all_check or [])
             reports.append(rep_all)
+            if save_screenshots_dir and vp_name in ("pixel_std_393", "desktop_1280"):
+                cdp.screenshot(save_screenshots_dir / f"{vp_name}_gallery.png")
 
-            # 5b. 開啟「篩選」抽屜（整合排序／熱度／類型／狀態與存為集合）
+            # 5b. 開啟「篩選」抽屜（整合排序／熱度／類型／狀態與存為集合，並驗證單一視窗頂滿且逐字搜尋不跳動）
             cdp.eval_js("document.querySelector('#bb-filter')?.click();")
             time.sleep(0.35)
-            reports.append(
-                _audit_screen(
-                    cdp,
-                    f"{vp_name}:gallery_filter_sheet",
-                    root_selector=".sheet",
-                    require_selector="[data-ts-sort=\"hot\"]",
-                )
+            rep_filter = _audit_screen(
+                cdp,
+                f"{vp_name}:gallery_filter_sheet",
+                root_selector=".sheet",
+                require_selector="[data-ts-sort=\"hot\"]",
             )
+            filter_stable = cdp.eval_js(
+                """
+                const bad = [];
+                const sh = document.querySelector('#modal-root .sheet');
+                const inp = sh?.querySelector('.tcp-input');
+                if (!sh || !inp) return ['missing_filter_sheet_or_input'];
+                const sr0 = sh.getBoundingClientRect();
+                const ir0 = inp.getBoundingClientRect();
+                if (sr0.top > 2 || sr0.height < window.innerHeight - 2) {
+                  bad.push(`filter_sheet_not_full_height top=${Math.round(sr0.top)} h=${Math.round(sr0.height)} vh=${window.innerHeight}`);
+                }
+                for (const kw of ['超長', '不存在的關鍵字xyz', '']) {
+                  inp.value = kw;
+                  inp.dispatchEvent(new Event('input', { bubbles: true }));
+                  const sr = sh.getBoundingClientRect();
+                  const ir = inp.getBoundingClientRect();
+                  if (Math.abs(sr.height - sr0.height) > 1 || Math.abs(ir.top - ir0.top) > 1) {
+                    bad.push(`filter_sheet_jumped kw=${kw} dh=${Math.round(sr.height - sr0.height)} dTop=${Math.round(ir.top - ir0.top)}`);
+                  }
+                }
+                return bad;
+                """
+            )
+            rep_filter["issues"].extend(filter_stable or [])
+            reports.append(rep_filter)
+            if save_screenshots_dir and vp_name == "desktop_1280":
+                cdp.screenshot(save_screenshots_dir / "desktop_1280_filter_sheet.png")
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
@@ -772,7 +878,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('.media-tile')?.click();")
             time.sleep(0.25)
             reports.append(_audit_screen(cdp, f"{vp_name}:gallery_select", require_selector="#bb-quick-tags"))
-            if save_screenshots_dir and vp_name == "phone_narrow_360":
+            if save_screenshots_dir and vp_name == "pixel_compact_360":
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_gallery_select.png")
             cdp.eval_js("document.querySelector('#bb-batch-cancel')?.click();")
             time.sleep(0.25)
@@ -850,7 +956,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             )
             rep_vw["issues"].extend(viewer_tag_check or [])
             reports.append(rep_vw)
-            if save_screenshots_dir and vp_name in ("phone_narrow_360", "phone_ios_390", "desktop_1280"):
+            if save_screenshots_dir and vp_name in ("pixel_compact_360", "pixel_std_393", "desktop_1280"):
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_viewer.png")
 
             # 7b. 看圖「標籤」展開視窗（驗證外層零黑幕零霧化、40% 透明底不霧化原圖＋清楚實線描邊）
@@ -905,56 +1011,36 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-close-submodal]')?.click();")
             time.sleep(0.2)
 
-            # 8. 從 Viewer 開啟圖片懸浮極簡擴寫（驗證僅 4 鈕、電腦端貼左手邊、40% 透明可收合畫布與提示詞浮框）
+            # 8. 檢視器圖片下方「整理」鍵（整合快速標籤編輯與看點備註）與「AI 對話」直跳帶圖
+            cdp.eval_js("document.querySelector('#vw-triage-btn')?.click();")
+            time.sleep(0.35)
+            rep_qt = _audit_screen(
+                cdp,
+                f"{vp_name}:viewer_quick_organize",
+                root_selector=".sheet.is-translucent-tags",
+                require_selector="#it-save-next-btn",
+            )
+            reports.append(rep_qt)
+            cdp.eval_js("document.querySelector('[data-close-submodal]')?.click();")
+            time.sleep(0.2)
+
             cdp.eval_js("document.querySelector('#vw-expand-btn')?.click();")
             time.sleep(0.4)
             rep_exp = _audit_screen(
                 cdp,
-                f"{vp_name}:expand_overlay",
-                root_selector="#viewer-root",
-                require_selector="#exp-dock",
+                f"{vp_name}:viewer_jump_to_ai_chat",
+                root_selector=".ai-chat-sheet",
+                require_selector="#aic-media-note-inp",
             )
-            exp_geom_check = cdp.eval_js(
-                """
-                const vw = window.innerWidth;
-                const bad = [];
-                const dock = document.querySelector('#exp-dock');
-                const btns = dock ? [...dock.querySelectorAll('.exp-dock-btn')] : [];
-                if (btns.length !== 4) bad.push(`expected_4_dock_btns got=${btns.length}`);
-                if (vw >= 960 && dock) {
-                  const dr = dock.getBoundingClientRect();
-                  if (dr.left > 32) bad.push(`desktop_dock_not_left left=${Math.round(dr.left)}`);
-                  if (dr.height < dr.width) bad.push(`desktop_dock_not_vertical w=${Math.round(dr.width)} h=${Math.round(dr.height)}`);
-                }
-                const canvas = document.querySelector('#exp-canvas');
-                if (!canvas) {
-                  bad.push('missing_exp_canvas');
-                } else {
-                  const bg = getComputedStyle(canvas).backgroundColor || '';
-                  if (!bg.includes('0.4')) bad.push(`canvas_not_40pct_opacity bg=${bg}`);
-                }
-                return bad;
-                """
-            )
-            rep_exp["issues"].extend(exp_geom_check or [])
             reports.append(rep_exp)
-
-            # 8a2. 展開「輸入提示詞」浮框再驗一次零遮擋零溢位（且不含舊預填標籤晶片）
-            cdp.eval_js("document.querySelector('#exp-prompt-btn')?.click();")
+            cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.25)
-            rep_exp_p = _audit_screen(
-                cdp,
-                f"{vp_name}:expand_overlay_prompt",
-                root_selector="#viewer-root",
-                require_selector="#exp-keywords",
-            )
-            if cdp.eval_js("return document.querySelectorAll('.exp-kw-chip').length;") != 0:
-                rep_exp_p["issues"].append("expand_prompt_still_has_prefilled_chips")
-            reports.append(rep_exp_p)
-            cdp.eval_js("document.querySelector('#exp-close-btn')?.click();")
-            time.sleep(0.2)
+            # AI 對話跳轉已自動關閉燈箱，重新點第一張進入瀑布流後驗 Triage
             cdp.eval_js("window.__paraHandleBack?.();")
-            time.sleep(0.25)
+            time.sleep(0.2)
+            if cdp.eval_js("return !document.querySelector('#tb-triage-btn');"):
+                cdp.eval_js("document.querySelector('#all-media-btn')?.click();")
+                time.sleep(0.45)
 
             # 9. 極速整理台 (Triage)
             cdp.eval_js("document.querySelector('#tb-triage-btn')?.click();")
@@ -967,7 +1053,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                     require_selector="#tr-confirm-next-btn",
                 )
             )
-            if save_screenshots_dir and vp_name == "phone_narrow_360":
+            if save_screenshots_dir and vp_name == "pixel_compact_360":
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_triage.png")
             cdp.eval_js("document.querySelector('#tr-exit-btn')?.click();")
             time.sleep(0.25)
@@ -991,6 +1077,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                 if (document.querySelector('[data-aic-mode="inspect"]')) bad.push('inspect_mode_should_be_removed');
                 const emptyTxt = (document.querySelector('#aic-messages')?.innerText || '').trim();
                 if (emptyTxt.length > 0) bad.push(`empty_state_should_be_blank got=${emptyTxt.slice(0, 20)}`);
+                if (document.querySelector('#aic-attach-slot img.ai-attach-thumb')) bad.push('ghost_attach_thumb_on_empty_open');
                 return bad;
                 """
             )
@@ -1030,8 +1117,8 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
-            # 10b. 開啟「下載紀錄」抽屜並展開完整連結
-            cdp.eval_js("document.querySelector('#bb-downloads')?.click();")
+            # 10b. 開啟「下載紀錄」抽屜（第 9 項已移至頂部）並展開完整連結
+            cdp.eval_js("document.querySelector('#tb-downloads-btn')?.click();")
             time.sleep(0.45)
             cdp.eval_js("document.querySelector('[data-toggle-url]')?.click();")
             time.sleep(0.2)
@@ -1058,35 +1145,49 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             if cdp.eval_js("return Boolean(document.querySelector('#st-ai-live'));"):
                 rep_st["issues"].append("settings_still_contains_old_ai_console")
             reports.append(rep_st)
-            if save_screenshots_dir and vp_name == "phone_narrow_360":
+            if save_screenshots_dir and vp_name == "pixel_compact_360":
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_settings.png")
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
-            # 12. 開啟獨立「AI 中心」抽屜＋內嵌提示詞中心子彈窗
+            # 12. 開啟獨立「AI 中心」抽屜＋精簡後「提示詞與互動引擎」子彈窗
             cdp.eval_js("document.querySelector('#tb-ai-center-btn')?.click();")
             time.sleep(0.45)
-            reports.append(
-                _audit_screen(
-                    cdp,
-                    f"{vp_name}:ai_center_sheet",
-                    root_selector=".aic-center-sheet",
-                    require_selector="#aicen-wd-analyze",
-                )
+            rep_aicen = _audit_screen(
+                cdp,
+                f"{vp_name}:ai_center_sheet",
+                root_selector=".aic-center-sheet",
+                require_selector="#aicen-wd-analyze",
             )
-            cdp.eval_js("const d = document.querySelector('.aic-center-sheet details'); if (d) d.open = true;")
-            time.sleep(0.15)
-            cdp.eval_js("document.querySelector('#aicen-all-prompts')?.click();")
+            aicen_chk = cdp.eval_js(
+                """
+                const bad = [];
+                if (document.querySelector('.aic-center-sheet details')) bad.push('legacy_vlm_details_should_be_removed');
+                if (document.querySelector('#aicen-all-prompts')) bad.push('legacy_all_prompts_btn_should_be_removed');
+                return bad;
+                """
+            )
+            rep_aicen["issues"].extend(aicen_chk or [])
+            reports.append(rep_aicen)
+            cdp.eval_js("document.querySelector('#aicen-open-tuning')?.click();")
             time.sleep(0.45)
-            reports.append(
-                _audit_screen(
-                    cdp,
-                    f"{vp_name}:ai_prompts_center",
-                    root_selector=".pm-sheet",
-                    require_selector="#pm-save-all",
-                )
+            rep_tune = _audit_screen(
+                cdp,
+                f"{vp_name}:ai_tuning_modal",
+                root_selector=".aic-tune-sheet",
+                require_selector="#ait-prompt-ta",
             )
-            cdp.eval_js("document.querySelector('[data-close-submodal]')?.click();")
+            tune_chk = cdp.eval_js(
+                """
+                const bad = [];
+                if (document.querySelector('#ait-fewshot-ta')) bad.push('fewshot_should_be_removed');
+                if (document.querySelector('#ait-models')) bad.push('duplicate_models_should_be_removed');
+                return bad;
+                """
+            )
+            rep_tune["issues"].extend(tune_chk or [])
+            reports.append(rep_tune)
+            cdp.eval_js("document.querySelector('#ait-close')?.click();")
             time.sleep(0.15)
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.15)
@@ -1114,7 +1215,9 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
 
 
 def test_mobile_and_desktop_ui_layout_health():
-    reports = run_ui_audit()
+    shots_env = os.environ.get("PARA_AUDIT_SHOTS_DIR", "").strip()
+    shots_dir = Path(shots_env) if shots_env else None
+    reports = run_ui_audit(save_screenshots_dir=shots_dir)
     failures = [r for r in reports if r["issues"]]
     if failures:
         lines = [f"- {r['screen']} ({r['vw']}x{r['vh']}): " + "; ".join(r["issues"]) for r in failures]
@@ -1357,96 +1460,13 @@ def test_ai_exit_guard_and_session_persistence():
         guard_items = app.state.media.query_media()["items"]
         app.state.media.set_item_tags(guard_items[0]["id"], [t_alpha["id"]])
 
-        draft_cancel_hits = {"count": 0}
-        orig_cancel = app.state.ai_tagger.cancel_current_job
-
-        def tracked_cancel():
-            draft_cancel_hits["count"] += 1
-            return orig_cancel()
-
-        async def fake_draft_tag_rule(tag_id, media_ids=None, neg_media_ids=None):
-            import asyncio
-
-            rt = app.state.ai_tagger.runtime
-            rt.cancel_event.clear()
-            rt.set_state(running=True, phase="drafting_rule", job_kind="draft_rule")
-            try:
-                for _ in range(16):
-                    if rt.cancel_event.is_set():
-                        raise InterruptedError("已手動停止起草")
-                    await asyncio.sleep(0.1)
-                return {
-                    "ok": True,
-                    "tag_id": tag_id,
-                    "sample_count": 1,
-                    "neg_count": 0,
-                    "wd_anchor": {},
-                    "include": "背景起草完成規則甲",
-                    "exclude": "測試排除項目",
-                    "notes": "sample_tag",
-                }
-            finally:
-                rt.set_state(running=False, phase="idle")
-
-        app.state.ai_tagger.draft_tag_rule = fake_draft_tag_rule
-        app.state.ai_tagger.cancel_current_job = tracked_cancel
-
         # 以受控延遲模擬慢速大模型 SSE 串流（不呼叫真實 Ollama）
-        def fake_stream_chat(
-            *,
-            messages,
-            media_id=None,
-            image_base64=None,
-            include_tags=False,
-            include_wd_hints=True,
-            system_prompt=None,
-            stop_event=None,
-            **_kwargs,
-        ):
-            yield {"type": "status", "text": "模擬載入 36B 模型中…"}
-            for _ in range(12):
-                if stop_event and stop_event.is_set():
-                    return
-                time.sleep(0.1)
-            yield {"type": "delta", "text": "背景續跑完成段落一"}
-            for _ in range(8):
-                if stop_event and stop_event.is_set():
-                    return
-                time.sleep(0.1)
-            yield {"type": "delta", "text": "與段落二"}
-            yield {"type": "done"}
-
-        def fake_stream_expand(
-            media_id,
-            *,
-            mode="story_expand",
-            keywords="",
-            length="medium",
-            prev_text="",
-            focus_x=None,
-            focus_y=None,
-            stop_event=None,
-            **_kwargs,
-        ):
-            yield {"type": "status", "text": "模擬看圖構思中…"}
-            for _ in range(12):
-                if stop_event and stop_event.is_set():
-                    return
-                time.sleep(0.1)
-            focus_part = f"｜焦點={round(focus_x)},{round(focus_y)}" if focus_x is not None and focus_y is not None else ""
-            yield {"type": "delta", "text": f"【{length}完成】關鍵字={keywords}{focus_part}"}
-            for _ in range(8):
-                if stop_event and stop_event.is_set():
-                    return
-                time.sleep(0.1)
-            yield {"type": "delta", "text": "｜柔和光影與細節"}
-            yield {"type": "done"}
-
         def fake_stream_story(
             *,
             messages,
             tag_ids=None,
             length="medium",
+            word_limit=None,
             media_id=None,
             image_base64=None,
             include_wd_hints=True,
@@ -1456,6 +1476,47 @@ def test_ai_exit_guard_and_session_persistence():
             engine_state=None,
             stop_event=None,
         ):
+            last_user = str((messages[-1] if messages else {}).get("content") or "")
+            if "設計拍賣玩法" in last_user and not (isinstance(engine, dict) and engine.get("enabled")):
+                yield {
+                    "type": "delta",
+                    "text": (
+                        "## 1. 互動引擎設定\n"
+                        "```para-engine\n"
+                        '{"name":"古董拍賣","end_statuses":["DEAL","KICK_OUT"],"vars":['
+                        '{"key":"secret_floor","label":"真實底價","type":"number","initial":400,"random_min":300,"random_max":500,"secret":true},'
+                        '{"key":"ask_price","label":"目前喊價","type":"number","initial":900,"min":0,"max":9999,"secret":false},'
+                        '{"key":"patience","label":"老闆耐心","type":"meter","initial":100,"min":0,"max":100,"secret":false},'
+                        '{"key":"status","label":"狀態","type":"text","initial":"NEGOTIATING","secret":false}'
+                        "]}\n"
+                        "```\n\n"
+                        "## 2. 可直接貼上的手寫提示詞\n"
+                        "```text\n"
+                        "# 角色設定\n你是黑市古董商，絕不可透露 {secret_floor}。\n"
+                        "- 喊價：{ask_price} 元\n- 耐心：{patience} / 100\n"
+                        "# 思考步驟\nStep 1：沒喊價走規則 0，輸出 {}。\n"
+                        "Step 2：喊價低於底價 70% 輸出 \"patience_delta\": -25。\n"
+                        "```\n"
+                    ),
+                }
+                yield {"type": "done"}
+                return
+            if isinstance(engine, dict) and engine.get("enabled"):
+                yield {"type": "engine_phase", "phase": "thinking"}
+                time.sleep(0.1)
+                yield {"type": "thought", "text": "**隱藏推演**：顧客出價低於底價 `70%`，扣耐心 30"}
+                next_st = dict(engine_state or {})
+                next_st["patience"] = max(0, int(next_st.get("patience", 100)) - 30)
+                next_st["current_offer"] = 760
+                yield {
+                    "type": "state",
+                    "state": next_st,
+                    "changes": {"patience": {"prev": 100, "next": next_st["patience"], "delta": -30}},
+                    "ended": False,
+                }
+                yield {"type": "delta", "text": "老闆皺眉：這價太低了，最低 760！"}
+                yield {"type": "done"}
+                return
             yield {"type": "status", "text": "煉丹生成中…"}
             for _ in range(8):
                 if stop_event and stop_event.is_set():
@@ -1470,14 +1531,7 @@ def test_ai_exit_guard_and_session_persistence():
             yield {"type": "delta", "text": "與段落二"}
             yield {"type": "done"}
 
-        def fake_stream_polish(*, text, tag_ids=None, model_override=None, stop_event=None):
-            yield {"type": "delta", "text": "已去味精修正文段落"}
-            yield {"type": "done"}
-
-        app.state.ai_tagger.stream_chat = fake_stream_chat
         app.state.ai_tagger.stream_story_alchemy = fake_stream_story
-        app.state.ai_tagger.stream_polish_text = fake_stream_polish
-        app.state.ai_tagger.stream_expand_media = fake_stream_expand
 
         uv_cfg = uvicorn.Config(app, host="127.0.0.1", port=app_port, log_config=None, access_log=False)
         server = uvicorn.Server(uv_cfg)
@@ -1572,14 +1626,28 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.15)
         assert cdp.eval_js("return document.querySelectorAll('.aic-sel-chip').length;") == 1
 
-        # 點三個圓點開啟大版面模型與前置提示詞微調視窗（驗證無預填內建預設、原地覆寫編輯、另存與自動對焦）
+        # 點三個圓點開啟大版面模型與前置提示詞微調視窗（驗證僅含工具預設「提示詞高手」、原地覆寫編輯、另存與自動對焦）
         cdp.eval_js("document.querySelector('#aic-tuning-btn')?.click();")
         time.sleep(0.4)
         tune_sys = cdp.eval_js("return document.querySelector('#ait-prompt-ta')?.value || '';")
         assert "繁體中文正文" in tune_sys
         assert "女主角本人當下的三軸狀態" not in tune_sys
-        assert cdp.eval_js("return Array.from(document.querySelectorAll('.ait-preset-btn')).map(b => b.innerText);") == ["提示詞高手"]
-        assert cdp.eval_js("return document.querySelectorAll('[data-del-preset]').length;") == 0
+        init_chips = cdp.eval_js("return [...document.querySelectorAll('.ait-preset-btn')].map((b) => b.innerText.trim());")
+        assert init_chips == ["提示詞高手"]
+
+        # 點「提示詞高手」應立即高亮、載入規格與顯示「內建工具」標籤（不可誤覆寫）
+        cdp.eval_js("document.querySelector('[data-use-preset=\"builtin_prompt_master\"]')?.click();")
+        time.sleep(0.15)
+        pm_ui = cdp.eval_js(
+            """
+            return {
+              status: document.querySelector('#ait-status-pill')?.innerText || '',
+              updHidden: Boolean(document.querySelector('#ait-update-preset')?.classList.contains('hidden')),
+              hasSpec: (document.querySelector('#ait-prompt-ta')?.value || '').includes('規則 0'),
+            };
+            """
+        )
+        assert pm_ui == {"status": "內建工具", "updHidden": True, "hasSpec": True}
 
         # 建立新預設 → 自動選中並顯示「已儲存」與「儲存更新」按鈕
         cdp.eval_js(
@@ -1624,12 +1692,12 @@ def test_ai_exit_guard_and_session_persistence():
             """
             return {
               cnt: document.querySelectorAll('.ait-preset-chip').length,
-              chipText: document.querySelector('.ait-preset-chip.active .ait-preset-btn')?.innerText || '',
+              chipTexts: [...document.querySelectorAll('.ait-preset-btn')].map((b) => b.innerText.trim()),
               status: document.querySelector('#ait-status-pill')?.innerText || '',
             };
             """
         )
-        assert st_updated == {"cnt": 2, "chipText": "我的控制組A2", "status": "已儲存"}
+        assert st_updated == {"cnt": 2, "chipTexts": ["提示詞高手", "我的控制組A2"], "status": "已儲存"}
 
         # 套用至本次對話後重新開啟微調視窗，應自動對焦對應預設組方便續編
         cdp.eval_js("document.querySelector('#ait-apply-session')?.click();")
@@ -1647,12 +1715,12 @@ def test_ai_exit_guard_and_session_persistence():
         )
         assert st_reopen == {"activeCnt": 1, "nameVal": "我的控制組A2", "status": "已儲存"}
 
-        # 刪除該測試預設（須經過確認防手滑）並還原空白狀態
+        # 刪除該測試預設（須經過確認防手滑）並保留內建「提示詞高手」
         cdp.eval_js("document.querySelector('[data-del-preset]')?.click();")
         time.sleep(0.15)
         cdp.eval_js("document.querySelector('#cf-ok')?.click();")
         time.sleep(0.3)
-        assert cdp.eval_js("return Array.from(document.querySelectorAll('.ait-preset-btn')).map(b => b.innerText);") == ["提示詞高手"]
+        assert cdp.eval_js("return document.querySelectorAll('.ait-preset-chip').length;") == 1
         cdp.eval_js("document.querySelector('#ait-close')?.click();")
         time.sleep(0.2)
 
@@ -1723,95 +1791,16 @@ def test_ai_exit_guard_and_session_persistence():
         cdp.eval_js("document.querySelector('.media-tile').click();")
         time.sleep(0.45)
 
-        # 開啟第 0 張圖「懸浮極簡擴寫」-> 切詳細程度/輸入提示詞/手動選焦點/收合展開 40% 畫布 -> 退出 -> 重進確認全部保留
+        # ── B. 檢視器點「AI 對話」直接關閉燈箱並帶入主頁 AI 對話（含看點備註列）──
         cdp.eval_js("document.querySelector('#vw-expand-btn').click();")
-        time.sleep(0.35)
-        cdp.eval_js(
-            """
-            // 1. 切換詳細程度：標準 -> 詳細
-            document.querySelector('#exp-detail-btn').click();
-            // 2. 展開輸入提示詞並填寫希望描述的部位
-            document.querySelector('#exp-prompt-btn').click();
-            const kw = document.querySelector('#exp-keywords');
-            kw.value = '表情特寫、第一人稱';
-            kw.dispatchEvent(new Event('input', { bubbles: true }));
-            // 3. 手動選擇焦點：進入選點模式並點擊圖片上指定座標
-            document.querySelector('#exp-focus-btn').click();
-            const img = document.querySelector('#vw-img');
-            const r = img.getBoundingClientRect();
-            const layer = document.querySelector('#exp-focus-picker-layer');
-            layer.dispatchEvent(new MouseEvent('click', {
-              bubbles: true,
-              clientX: r.left + r.width * 0.65,
-              clientY: r.top + r.height * 0.35,
-            }));
-            """
-        )
+        time.sleep(0.45)
+        assert cdp.eval_js("return document.querySelector('#viewer-root')?.classList.contains('hidden');") is True
+        assert cdp.eval_js("return Boolean(document.querySelector('.ai-chat-sheet.has-bg-media .aic-bg-media'));") is True
+        assert cdp.eval_js("return Boolean(document.querySelector('#aic-media-note-inp'));") is True
+        cdp.eval_js("document.querySelector('[data-close-modal]').click();")
         time.sleep(0.25)
-
-        # 驗證 40% 透明畫布可隨意收合再展開
-        cdp.eval_js("document.querySelector('#exp-canvas-toggle').click();")
-        time.sleep(0.15)
-        assert cdp.eval_js("return document.querySelector('#exp-canvas')?.classList.contains('is-collapsed');") is True
-        cdp.eval_js("document.querySelector('#exp-canvas-toggle').click();")
-        time.sleep(0.15)
-        assert cdp.eval_js("return document.querySelector('#exp-canvas')?.classList.contains('is-collapsed');") is False
-
-        # 關閉懸浮列再重開 -> 詳細程度、提示詞、焦點準心全部完整保留
-        cdp.eval_js("document.querySelector('#exp-close-btn').click();")
-        time.sleep(0.25)
-        cdp.eval_js("document.querySelector('#vw-expand-btn').click();")
-        time.sleep(0.35)
-        state_after_reopen = cdp.eval_js(
-            """
-            return {
-              detailLabel: document.querySelector('#exp-detail-btn')?.getAttribute('aria-label'),
-              kw: document.querySelector('#exp-keywords')?.value,
-              pinVisible: !document.querySelector('#exp-focus-pin')?.classList.contains('hidden'),
-            };
-            """
-        )
-        assert state_after_reopen == {"detailLabel": "詳細", "kw": "表情特寫、第一人稱", "pinVisible": True}
-
-        # 按「開始擴寫」-> 關掉懸浮列安全轉背景 -> Viewer「擴寫」鈕應亮起脈動點
-        cdp.eval_js("document.querySelector('#exp-run-btn').click();")
-        time.sleep(0.35)
-        cdp.eval_js("document.querySelector('#exp-close-btn').click();")
-        time.sleep(0.25)
-        assert cdp.eval_js("return Boolean(document.querySelector('#vw-expand-btn .ai-btn-dot.is-streaming'));") is True
-
-        # 切到下一張圖（第 1 張）點開「擴寫」-> 應顯示背景續跑橫幅（含回去看＋停止）
-        cdp.eval_js("document.querySelector('#vw-next-btn').click();")
-        time.sleep(0.35)
-        cdp.eval_js("document.querySelector('#vw-expand-btn').click();")
-        time.sleep(0.35)
-        banner_state = cdp.eval_js(
-            """
-            const b = document.querySelector('#exp-bg-banner');
-            return {
-              visible: Boolean(b && !b.classList.contains('hidden')),
-              hasJump: Boolean(document.querySelector('#exp-jump-other')),
-              hasStop: Boolean(document.querySelector('#exp-stop-other')),
-            };
-            """
-        )
-        assert banner_state == {"visible": True, "hasJump": True, "hasStop": True}
-
-        # 等背景完成後退回第 0 張重進 -> 確認完整擴寫文字（含手動焦點座標）保留，且按鈕切換為「繼續擴寫」
-        time.sleep(2.4)
-        cdp.eval_js("document.querySelector('#vw-prev-btn').click();")
-        time.sleep(0.4)
-        exp_text = cdp.eval_js("return document.querySelector('#exp-output')?.innerText || '';")
-        assert "【long完成】關鍵字=表情特寫、第一人稱｜焦點=" in exp_text
-        assert "｜柔和光影與細節" in exp_text
-        run_btn_txt = cdp.eval_js("return document.querySelector('#exp-run-btn')?.innerText || '';")
-        assert "繼續" in run_btn_txt
 
         # ── C. 電腦本機端放寬驗證：切分頁／pagehide 不自動上鎖；僅手動點上鎖才會鎖並清零 AI 會話 ──
-        cdp.eval_js("document.querySelector('#exp-close-btn').click();")
-        time.sleep(0.2)
-        cdp.eval_js("window.__paraHandleBack();")
-        time.sleep(0.25)
         cdp.eval_js("document.querySelector('#bb-back').click();")
         time.sleep(0.35)
 
@@ -1823,6 +1812,8 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.25)
         still_kept = cdp.eval_js("return document.querySelector('#aic-messages')?.innerText || '';")
         assert "背景續跑完成段落一（已注1條）與段落二" in still_kept
+        assert cdp.eval_js("return document.querySelector('#aic-random-tags') === null;") is True
+        assert cdp.eval_js("return document.querySelector('[data-edit-fs-msg]') === null;") is True
 
         # 點「清空」按鈕應立即清零全部上下文並恢復極簡留白（同時保留已選詞條）
         cdp.eval_js("document.querySelector('#aic-clear-btn').click();")
@@ -1831,86 +1822,6 @@ def test_ai_exit_guard_and_session_persistence():
         assert after_manual_clear == ""
         assert cdp.eval_js("return document.querySelectorAll('.aic-sel-chip').length;") == 1
         cdp.eval_js("document.querySelector('[data-close-modal]').click();")
-        time.sleep(0.2)
-
-        # ── C2. 標籤管理中心（Tag Studio）模型切斷保護＋換標籤／關視窗背景保留＋立即停止模型 ──
-        cdp.eval_js("document.querySelector('#tb-tag-studio-btn').click();")
-        time.sleep(0.45)
-        cdp.eval_js(
-            """
-            const rows = [...document.querySelectorAll('.ts-row')];
-            const alpha = rows.find((r) => r.innerText.includes('測試標籤甲')) || rows[0];
-            alpha?.click();
-            """
-        )
-        time.sleep(0.3)
-        # 切到「煉丹描寫」分頁並展開折疊舊版區塊啟動起草
-        cdp.eval_js("document.querySelector('[data-ts-tab=\"prompt\"]')?.click();")
-        time.sleep(0.2)
-        cdp.eval_js("const d = document.querySelector('.ts-adv-legacy'); if (d) d.open = true;")
-        time.sleep(0.15)
-        cdp.eval_js("document.querySelector('#tsd-draft-btn')?.click();")
-        time.sleep(0.3)
-
-        # 運行中：應顯示模型運行中標示＋橫幅停止按鈕，且點擊外部黑幕不可誤關
-        ts_guard = cdp.eval_js(
-            """
-            return {
-              guardVisible: !document.querySelector('#ts-guard-badge')?.classList.contains('hidden'),
-              bannerVisible: !document.querySelector('#ts-ai-banner')?.classList.contains('hidden'),
-              hasStopBtn: Boolean(document.querySelector('#ts-stop-task')),
-            };
-            """
-        )
-        assert ts_guard == {"guardVisible": True, "bannerVisible": True, "hasStopBtn": True}
-        cdp.eval_js("document.querySelector('#modal-root').dispatchEvent(new MouseEvent('click', { bubbles: true }));")
-        time.sleep(0.2)
-        assert cdp.eval_js("return Boolean(document.querySelector('.ts-sheet'));") is True, "標籤起草中點黑幕不可誤關"
-
-        # 切換到另一個標籤（標籤乙）-> 應顯示「前往該標籤」＋「停止模型」
-        cdp.eval_js("document.querySelector('#ts-mobile-back')?.click();")
-        time.sleep(0.2)
-        cdp.eval_js(
-            """
-            const rows = [...document.querySelectorAll('.ts-row')];
-            const beta = rows.find((r) => r.innerText.includes('測試標籤乙')) || rows[1];
-            beta?.click();
-            """
-        )
-        time.sleep(0.2)
-        assert cdp.eval_js("return Boolean(document.querySelector('#ts-jump-task'));") is True
-
-        # 關閉標籤管理中心轉背景續跑 -> 首頁「標籤」按鈕亮脈動綠點
-        cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
-        time.sleep(0.2)
-        assert cdp.eval_js("return Boolean(document.querySelector('#tb-tag-studio-btn .ai-btn-dot.is-streaming'));") is True
-
-        # 等待背景起草完成 -> 重進標籤管理中心切到煉丹描寫分頁確認規則完整保留在「測試標籤甲」
-        time.sleep(1.8)
-        cdp.eval_js("document.querySelector('#tb-tag-studio-btn').click();")
-        time.sleep(0.45)
-        cdp.eval_js(
-            """
-            const rows = [...document.querySelectorAll('.ts-row')];
-            const alpha = rows.find((r) => r.innerText.includes('測試標籤甲')) || rows[0];
-            alpha?.click();
-            """
-        )
-        time.sleep(0.25)
-        cdp.eval_js("document.querySelector('[data-ts-tab=\"prompt\"]')?.click();")
-        time.sleep(0.2)
-        assert cdp.eval_js("return document.querySelector('#tsd-inc')?.value || '';") == "背景起草完成規則甲"
-
-        # 再次啟動起草 -> 點「停止模型」必須立即切斷前端並呼叫後端 /api/ai/cancel 停掉模型
-        cdp.eval_js("const d = document.querySelector('.ts-adv-legacy'); if (d) d.open = true;")
-        time.sleep(0.15)
-        cdp.eval_js("document.querySelector('#tsd-draft-btn')?.click();")
-        time.sleep(0.3)
-        cdp.eval_js("document.querySelector('#ts-stop-task')?.click();")
-        time.sleep(0.35)
-        assert draft_cancel_hits["count"] >= 1, "點停止模型必須觸發後端 /api/ai/cancel 中止推論"
-        assert cdp.eval_js("return document.querySelector('#ts-ai-banner')?.classList.contains('hidden');") is True
-        cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
         time.sleep(0.2)
 
         # 重新產出一段內容後按「上鎖」-> 上鎖畫面清空 DOM 遮蔽隱私，解鎖後保留 AI 產出
@@ -1957,6 +1868,554 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.4)
         after_reload_clear = (cdp.eval_js("return document.querySelector('#aic-messages')?.innerText || '';") or "").strip()
         assert after_reload_clear == "", f"清空上下文重開後不應殘留舊輸出，卻出現：{after_reload_clear!r}"
+
+        # ── D. 互動引擎（獨立教學彈窗＋Markdown＋拍賣示範＋公開狀態條＋摺疊小抄＋頂端重開一局） ──
+        cdp.eval_js("document.querySelector('#aic-tuning-btn')?.click();")
+        time.sleep(0.35)
+        cdp.eval_js("document.querySelector('#ait-eng-guide-btn')?.click();")
+        time.sleep(0.2)
+        guide_chk = cdp.eval_js(
+            """
+            const md = document.querySelector('#ait-guide-md');
+            const txt = md?.innerText || '';
+            return {
+              hasOverlay: Boolean(document.querySelector('#ait-guide-overlay')),
+              hasHeading: Boolean(md?.querySelector('.md-h1')),
+              hasTable: Boolean(md?.querySelector('.md-table')),
+              hasQuote: Boolean(md?.querySelector('.md-quote')),
+              copyBtns: md ? md.querySelectorAll('.md-code-copy').length : 0,
+              hasRuleZero: txt.includes('規則 0') && txt.includes('開場問價'),
+            };
+            """
+        )
+        assert guide_chk["hasOverlay"] is True
+        assert guide_chk["hasHeading"] is True
+        assert guide_chk["hasTable"] is True
+        assert guide_chk["hasQuote"] is True
+        assert guide_chk["copyBtns"] >= 3
+        assert guide_chk["hasRuleZero"] is True
+
+        cdp.eval_js("document.querySelector('#ait-guide-load-demo')?.click();")
+        time.sleep(0.25)
+        assert cdp.eval_js("return document.querySelector('#ait-guide-overlay') === null;") is True
+        eng_ui = cdp.eval_js(
+            """
+            return {
+              varChips: document.querySelectorAll('.ait-var-chip').length,
+              hasPreview: (document.querySelector('#ait-eng-preview-pre')?.textContent || '').includes('<thought>'),
+              demoHasRuleZero: (document.querySelector('#ait-prompt-ta')?.value || '').includes('開場問價'),
+            };
+            """
+        )
+        assert eng_ui["varChips"] >= 5 and eng_ui["hasPreview"] is True and eng_ui["demoHasRuleZero"] is True
+        cdp.eval_js("document.querySelector('#ait-apply-session')?.click();")
+        time.sleep(0.25)
+
+        # 驗證頂端重開按鈕可見、新對話/清空按鈕已移至左側遠離「⋮」且公開狀態條隱藏絕密底價
+        bar_before = cdp.eval_js(
+            """
+            const restartBtn = document.querySelector('#aic-restart-game-btn');
+            const clearBtn = document.querySelector('#aic-clear-btn');
+            const tuningBtn = document.querySelector('#aic-tuning-btn');
+            const barTxt = document.querySelector('#aic-engine-bar')?.innerText || '';
+            return {
+              restartVisible: Boolean(restartBtn && !restartBtn.classList.contains('hidden')),
+              clearInLeftRow: Boolean(clearBtn && clearBtn.closest('.ai-chat-title-row')),
+              awayFromTuning: Boolean(clearBtn && tuningBtn && !clearBtn.nextElementSibling?.isSameNode?.(tuningBtn) && clearBtn.nextElementSibling !== tuningBtn),
+              hasPublicOffer: barTxt.includes('目前報價') && barTxt.includes('老闆耐心'),
+              hidesSecret: !barTxt.includes('真實底價'),
+            };
+            """
+        )
+        assert bar_before == {"restartVisible": True, "clearInLeftRow": True, "awayFromTuning": True, "hasPublicOffer": True, "hidesSecret": True}
+
+        # 送出講價訊息 → 只顯示純淨台詞、狀態條扣耐心 -30、小抄預設摺疊點開可見
+        cdp.eval_js(
+            """
+            const inp = document.querySelector('#aic-input');
+            inp.value = '我出 200 元';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('#aic-send-btn')?.click();
+            """
+        )
+        time.sleep(0.6)
+        turn_state = cdp.eval_js(
+            """
+            const msgTxt = document.querySelector('#aic-messages')?.innerText || '';
+            const barTxt = document.querySelector('#aic-engine-bar')?.innerText || '';
+            return {
+              hasReply: msgTxt.includes('老闆皺眉：這價太低了，最低 760！'),
+              thoughtInitiallyHidden: document.querySelector('.aic-thought-box') === null,
+              hasThoughtBtn: Boolean(document.querySelector('[data-toggle-thought]')),
+              patienceUpdated: barTxt.includes('70/100') && barTxt.includes('-30'),
+            };
+            """
+        )
+        assert turn_state == {"hasReply": True, "thoughtInitiallyHidden": True, "hasThoughtBtn": True, "patienceUpdated": True}
+
+        # 點開「小抄」可檢視 Markdown 渲染的隱藏推演；點頂端「重開一局」清空對話並重設耐心回 100/100
+        cdp.eval_js("document.querySelector('[data-toggle-thought]')?.click();")
+        time.sleep(0.15)
+        thought_md = cdp.eval_js(
+            """
+            const box = document.querySelector('.aic-thought-box');
+            return {
+              hasText: (box?.innerText || '').includes('隱藏推演'),
+              hasStrong: Boolean(box?.querySelector('strong')),
+              hasCode: Boolean(box?.querySelector('code.ai-inline-code')),
+            };
+            """
+        )
+        assert thought_md == {"hasText": True, "hasStrong": True, "hasCode": True}
+        cdp.eval_js("document.querySelector('#aic-restart-game-btn')?.click();")
+        time.sleep(0.3)
+        after_restart = cdp.eval_js(
+            """
+            return {
+              msgEmpty: (document.querySelector('#aic-messages')?.innerText || '').trim() === '',
+              patienceReset: (document.querySelector('#aic-engine-bar')?.innerText || '').includes('100/100'),
+            };
+            """
+        )
+        assert after_restart == {"msgEmpty": True, "patienceReset": True}
+
+        # ── D2. 純代碼變數掃描（編輯器自動偵測）＋「提示詞高手」回覆三層解析一鍵匯入 ──
+        parser_unit = cdp.eval_js(
+            """
+            const mod = await import('/js/features/ai_engine/engine_parser.js');
+            // 1) 普通對話絕不誤觸匯入
+            const plain = mod.parseEngineImportFromMessage('老闆笑著說：今天古董懷錶只賣 800 元，要不要看看？');
+            // 2) Layer 2：無 JSON、純 Markdown 變數表降級解析
+            const mdTableReply = [
+              '## 1. 變數黑板設定表',
+              '| 鍵名 | 顯示名 | 型別 | 初始值 (start_value) | 上下限 / 隨機起迄 | 絕密 (secret) | 用途 |',
+              '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
+              '| `trust` | 信任度 | meter | 60 | 0~100 | 否 | 好感量表 |',
+              '| `true_id` | 真實底細 | number | 450 | 隨機 300~600 | 是 | 絕密數值 |',
+              '| `status` | 狀態 | text | ACTIVE | - | 否 | 流程 |',
+              '結束狀態詞：CONFESSED, ESCAPED',
+              '## 2. 可直接貼上的手寫提示詞',
+              '```text',
+              '# 角色設定',
+              '你是審訊官，檢查 {trust} 與 {true_id}，命中結束輸出 "status": "CONFESSED"。',
+              '```',
+            ].join('\\n');
+            const tblParsed = mod.parseEngineImportFromMessage(mdTableReply);
+            // 3) Layer 3：純手寫提示詞區塊自動掃描
+            const scanOnlyReply = [
+              '```text',
+              '# 角色設定',
+              '- 警戒值：{alert} / 100',
+              '- 暗號金庫：{vault_pin}（絕密，不可透露，隨機 100~999）',
+              '0. 規則 0：閒聊不變。',
+              '1. 失敗時輸出 "alert_delta": 25，滿額輸出 "status": "CAUGHT"。',
+              '```',
+            ].join('\\n');
+            const scanParsed = mod.parseEngineImportFromMessage(scanOnlyReply);
+            return {
+              plainNull: plain === null,
+              tblSource: tblParsed?.source,
+              tblKeys: tblParsed?.engine?.vars?.map((v) => `${v.key}:${v.type}:${v.secret ? 'S' : 'P'}:${v.random_min ?? ''}-${v.random_max ?? ''}`),
+              tblEnds: tblParsed?.engine?.end_statuses,
+              scanSource: scanParsed?.source,
+              scanKeys: scanParsed?.engine?.vars?.map((v) => `${v.key}:${v.type}:${v.label}:${v.secret ? 'S' : 'P'}:${v.random_min ?? ''}-${v.random_max ?? ''}`),
+              scanEnds: scanParsed?.engine?.end_statuses,
+            };
+            """
+        )
+        assert parser_unit["plainNull"] is True
+        assert parser_unit["tblSource"] == "table"
+        assert parser_unit["tblKeys"] == ["trust:meter:P:-", "true_id:number:S:300-600", "status:text:P:-"]
+        assert parser_unit["tblEnds"] == ["CONFESSED", "ESCAPED"]
+        assert parser_unit["scanSource"] == "scan"
+        assert "alert:meter:警戒值:P:-" in parser_unit["scanKeys"]
+        assert "vault_pin:number:暗號金庫:S:100-999" in parser_unit["scanKeys"]
+        assert "CAUGHT" in parser_unit["scanEnds"]
+
+        # 編輯器功能 1：先關閉引擎並貼入含 {變數} 提示詞 → 自動浮出快捷補齊鈕 → 一鍵開啟並補齊變數
+        cdp.eval_js("document.querySelector('#aic-tuning-btn')?.click();")
+        time.sleep(0.35)
+        cdp.eval_js(
+            """
+            const chk = document.querySelector('#ait-eng-enabled');
+            if (chk && chk.checked) chk.click();
+            const ta = document.querySelector('#ait-prompt-ta');
+            ta.value = '# 規則\\n- 信任度：{trust} / 100\\n- 暗碼：{secret_code}（絕密，不可透露）\\n扣分輸出 "trust_delta": -10，失敗輸出 "status": "CAUGHT"';
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            """
+        )
+        time.sleep(0.15)
+        quick_vis = cdp.eval_js("return !document.querySelector('#ait-eng-quick-detect')?.classList.contains('hidden');")
+        assert quick_vis is True
+        cdp.eval_js("document.querySelector('#ait-eng-quick-detect')?.click();")
+        time.sleep(0.2)
+        detected_ui = cdp.eval_js(
+            """
+            const keys = [...document.querySelectorAll('.ait-var-card [data-vf="key"]')].map((i) => i.value);
+            return {
+              enabled: Boolean(document.querySelector('#ait-eng-enabled')?.checked),
+              keys,
+            };
+            """
+        )
+        assert detected_ui["enabled"] is True
+        assert "trust" in detected_ui["keys"] and "secret_code" in detected_ui["keys"] and "status" in detected_ui["keys"]
+
+        # 關閉引擎並套用以模擬先使用「提示詞高手」對話，收到回覆後點擊「匯入互動設定」一鍵套用
+        cdp.eval_js("document.querySelector('#ait-eng-enabled')?.click();")
+        time.sleep(0.15)
+        cdp.eval_js("document.querySelector('#ait-apply-session')?.click();")
+        time.sleep(0.2)
+        cdp.eval_js(
+            """
+            const inp = document.querySelector('#aic-input');
+            inp.value = '請幫我設計拍賣玩法';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('#aic-send-btn')?.click();
+            """
+        )
+        time.sleep(0.55)
+        assert cdp.eval_js("return Boolean(document.querySelector('[data-import-engine]'));") is True
+        cdp.eval_js("document.querySelector('[data-import-engine]')?.click();")
+        time.sleep(0.4)
+        imp_modal = cdp.eval_js(
+            """
+            return {
+              hasBanner: Boolean(document.querySelector('#ait-import-banner')),
+              presetName: document.querySelector('#ait-preset-name')?.value || '',
+              enabled: Boolean(document.querySelector('#ait-eng-enabled')?.checked),
+              varKeys: [...document.querySelectorAll('.ait-var-card [data-vf="key"]')].map((i) => i.value),
+              promptHasRole: (document.querySelector('#ait-prompt-ta')?.value || '').includes('黑市古董商'),
+            };
+            """
+        )
+        assert imp_modal == {
+            "hasBanner": True,
+            "presetName": "古董拍賣",
+            "enabled": True,
+            "varKeys": ["secret_floor", "ask_price", "patience", "status"],
+            "promptHasRole": True,
+        }
+        cdp.eval_js("document.querySelector('#ait-apply-session')?.click();")
+        time.sleep(0.25)
+        bar_after_imp = cdp.eval_js("return document.querySelector('#aic-engine-bar')?.innerText || '';")
+        assert "目前喊價" in bar_after_imp and "老闆耐心" in bar_after_imp and "真實底價" not in bar_after_imp
+
+        # ── E. WD 離線繁中詞典（懶載入查表、中英雙搜、中文反查全詞表產出精準英文鍵） ──
+        wd_i18n_chk = cdp.eval_js(
+            """
+            const i18n = await import('/js/features/wd_stats/wd_i18n.js');
+            await i18n.ensureWdDictLoaded();
+            const zhBlueSky = i18n.lookupWdZh('blue sky');
+            const zhRating = i18n.lookupWdZh('rating:general');
+            const zhChar = i18n.lookupWdZh('char:hatsune miku');
+            const matchZh = i18n.matchWdTagQuery('blue sky', '藍天');
+            const matchEn = i18n.matchWdTagQuery('blue sky', 'blue');
+            const cands = i18n.searchWdDictCandidates('初音未來', { limit: 4 });
+            const candsStock = i18n.searchWdDictCandidates('藍天', { limit: 4 });
+            return {
+              zhBlueSky,
+              zhRating,
+              zhChar,
+              matchZh,
+              matchEn,
+              hasCharKey: cands.some((c) => c.tag === 'char:hatsune miku'),
+              hasBlueSkyKey: candsStock.some((c) => c.tag === 'blue sky'),
+            };
+            """
+        )
+        assert wd_i18n_chk == {
+            "zhBlueSky": "藍天",
+            "zhRating": "全齡",
+            "zhChar": "初音未來",
+            "matchZh": True,
+            "matchEn": True,
+            "hasCharKey": True,
+            "hasBlueSkyKey": True,
+        }
+
+        # 驗證漏掉分頁提供單張移除 × 與「移除全部漏掉」按鈕且事件正確派發
+        missed_ui_chk = cdp.eval_js(
+            """
+            const prevMod = await import('/js/features/wd_stats/wd_rule_preview.js');
+            const host = document.createElement('div');
+            const removedOne = [];
+            const removedAll = [];
+            prevMod.renderWdPreviewBox({
+              box: host,
+              curTagName: '藍天',
+              rule: { must: ['blue sky'], any: [], not: [], min_score: 0.35, enabled: true },
+              previewData: {
+                in_tag_total: 4,
+                in_tag_matched: 2,
+                in_tag_recall: 0.5,
+                new_match_count: 0,
+                new_match_samples: [],
+                missed_samples: [
+                  { media_id: 'm_err_1', thumb_url: '/api/media/m_err_1/thumb' },
+                  { media_id: 'm_err_2', thumb_url: '/api/media/m_err_2/thumb' },
+                ],
+                missed_media_ids: ['m_err_1', 'm_err_2', 'm_err_3'],
+                exclude_hints: [],
+              },
+              previewTab: 'missed',
+              onChangeTab: () => {},
+              onQuickNot: () => {},
+              onInspectMedia: () => {},
+              onRemoveMissed: (mid) => removedOne.push(mid),
+              onRemoveAllMissed: (ids) => removedAll.push(...ids),
+            });
+            host.querySelector('[data-wd-rm-missed="m_err_1"]')?.click();
+            host.querySelector('[data-wd-rm-all-missed]')?.click();
+            return {
+              rmBtnCount: host.querySelectorAll('[data-wd-rm-missed]').length,
+              allBtnText: host.querySelector('[data-wd-rm-all-missed]')?.innerText || '',
+              removedOne,
+              removedAll,
+            };
+            """
+        )
+        assert missed_ui_chk == {
+            "rmBtnCount": 2,
+            "allBtnText": "移除全部漏掉 (3)",
+            "removedOne": ["m_err_1"],
+            "removedAll": ["m_err_1", "m_err_2", "m_err_3"],
+        }
+
+        # 驗證特徵清單每列皆具一鍵屏蔽 ⊘、本標結果優先於全詞表匹配、且搜尋落日詞條時不跳無效手動詞條
+        feat_noise_chk = cdp.eval_js(
+            """
+            const prevMod = await import('/js/features/wd_stats/wd_rule_preview.js');
+            const host = document.createElement('div');
+            const ignored = [];
+            prevMod.renderWdFeatureList({
+              listEl: host,
+              curStatus: { scanned_images: 10 },
+              statsData: {
+                tag_scanned_images: 10,
+                out_scanned_images: 10,
+                features: [
+                  { tag: 'sunset', in_count: 2, in_total: 10, in_rate: 0.2, out_count: 0, out_total: 10, out_rate: 0, diff: 0.2, avg_score: 0.66 },
+                  { tag: 'white gloves', in_count: 3, in_total: 10, in_rate: 0.3, out_count: 2, out_total: 10, out_rate: 0.2, diff: 0.1, avg_score: 0.7 },
+                ],
+              },
+              rule: { must: [], any: [], not: [], min_score: 0.35, enabled: true },
+              noiseFilter: { hide_characters: false, hide_ratings: false, hide_censor: false, hide_background: false, hide_hair: false, hide_eyes: false, hide_people: false, ignored_tags: [] },
+              searchQuery: '落日',
+              sortMode: 'diff',
+              onlySelected: false,
+              onSetRole: () => {},
+              onIgnoreTag: (t) => ignored.push(t),
+            });
+            host.querySelector('[data-wd-ignore="sunset"]')?.click();
+            const firstChildCls = host.firstElementChild?.className || '';
+            const rawManual = host.querySelector('.wd-manual-add:not(.is-dict)');
+            return {
+              firstIsFeatRow: firstChildCls.includes('wd-feat-row'),
+              hasBogusManualRaw: rawManual !== null,
+              ignored,
+            };
+            """
+        )
+        assert feat_noise_chk == {
+            "firstIsFeatRow": True,
+            "hasBogusManualRaw": False,
+            "ignored": ["sunset"],
+        }
+
+        # ── F. 標籤邏輯門 v2 完整互動＋桌機/360px 窄手機排版稽核 ──
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+        )
+        time.sleep(0.15)
+        cdp.eval_js(
+            """
+            const lgMod = await import('/js/features/logic_rules_sheet.js');
+            await lgMod.openLogicRulesSheet({ useSubmodal: false });
+            """
+        )
+        time.sleep(0.35)
+        audit_lg_desk = _audit_screen(
+            cdp,
+            "logic_rules_v2_desktop_1280",
+            root_selector=".sheet.lg-sheet",
+            require_selector="#lg-create-form",
+        )
+        assert audit_lg_desk["issues"] == [], f"邏輯門 v2 桌機排版異常：{audit_lg_desk['issues']}"
+
+        # 驗證邏輯門單一視窗上下頂滿，且逐字搜尋 WD/Para 詞條時視窗、輸入框與下方試算區完全零跳動
+        lg_stable = cdp.eval_js(
+            """
+            const bad = [];
+            const sh = document.querySelector('.sheet.lg-sheet');
+            document.querySelector('[data-lg-pmode="wd"]')?.click();
+            const inp = document.querySelector('#lg-picker-input');
+            const pv = document.querySelector('#lg-draft-preview');
+            if (!sh || !inp || !pv) return ['missing_lg_elements'];
+            const sr0 = sh.getBoundingClientRect();
+            const ir0 = inp.getBoundingClientRect();
+            const pr0 = pv.getBoundingClientRect();
+            if (sr0.top > 2 || sr0.height < window.innerHeight - 2) {
+              bad.push(`lg_sheet_not_full_height top=${Math.round(sr0.top)} h=${Math.round(sr0.height)} vh=${window.innerHeight}`);
+            }
+            for (const kw of ['藍', '藍天', 'zzz_no_match', '']) {
+              inp.value = kw;
+              inp.dispatchEvent(new Event('input', { bubbles: true }));
+              const sr = sh.getBoundingClientRect();
+              const ir = inp.getBoundingClientRect();
+              const pr = pv.getBoundingClientRect();
+              if (Math.abs(sr.height - sr0.height) > 1 || Math.abs(ir.top - ir0.top) > 1 || Math.abs(pr.top - pr0.top) > 1) {
+                bad.push(`lg_sheet_jumped kw=${kw} dh=${Math.round(sr.height - sr0.height)} dInp=${Math.round(ir.top - ir0.top)} dPv=${Math.round(pr.top - pr0.top)}`);
+              }
+            }
+            document.querySelector('[data-lg-pmode="para"]')?.click();
+            return bad;
+            """
+        )
+        assert lg_stable == [], f"邏輯門搜尋視窗發生跳動：{lg_stable}"
+        shots_env = os.environ.get("PARA_AUDIT_SHOTS_DIR", "").strip()
+        if shots_env:
+            shots_path = Path(shots_env)
+            shots_path.mkdir(parents=True, exist_ok=True)
+            cdp.screenshot(shots_path / "desktop_1280_logic_rules.png")
+
+        # 切換到 360px 窄手機視口確認雙模選取器與所有按鈕不溢位不折行
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 360, "height": 800, "deviceScaleFactor": 2, "mobile": True},
+        )
+        time.sleep(0.2)
+        audit_lg_mob = _audit_screen(
+            cdp,
+            "logic_rules_v2_mobile_360",
+            root_selector=".sheet.lg-sheet",
+            require_selector="#lg-picker-input",
+        )
+        assert audit_lg_mob["issues"] == [], f"邏輯門 v2 窄手機排版異常：{audit_lg_mob['issues']}"
+
+        # 切回桌機測試：選 Para 必備＋目標、切 Camie/WD 搜中文加任一、驗證門檻浮現、提交新增並原地編輯＋單條試算
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False},
+        )
+        time.sleep(0.15)
+        lg_flow = cdp.eval_js(
+            """
+            const rows = [...document.querySelectorAll('.lg-pick-row')];
+            const firstMust = rows[0]?.querySelector('[data-lg-p-act="must"]');
+            const secondTgt = rows[1]?.querySelector('[data-lg-p-act="target"]');
+            firstMust?.click();
+            secondTgt?.click();
+
+            // 切到 Camie/WD 詞條分頁搜「藍天」加入任一（等候離線繁中詞表非同步載入完成）
+            document.querySelector('[data-lg-pmode="wd"]')?.click();
+            const inp = document.querySelector('#lg-picker-input');
+            inp.value = '藍天';
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            let wdAnyBtn = null;
+            for (let i = 0; i < 40; i++) {
+              wdAnyBtn = document.querySelector('[data-lg-w-act="any"]');
+              if (wdAnyBtn) break;
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            wdAnyBtn?.click();
+
+            const nameInp = document.querySelector('#lg-rule-name');
+            nameInp.value = 'UI測試複合規則';
+            nameInp.dispatchEvent(new Event('input', { bubbles: true }));
+
+            const hasThr = document.querySelectorAll('[data-lg-wd-thr]').length === 5;
+            const chipCount = document.querySelectorAll('#lg-slots-wrap .lg-chip').length;
+
+            // 提交新增規則
+            document.querySelector('#lg-create-form')?.requestSubmit();
+            await new Promise((r) => setTimeout(r, 350));
+            const createdCount = document.querySelectorAll('#lg-rules-list .lg-rule-row').length;
+
+            // 點「編輯」確認原地編輯模式啟動並可存檔改名
+            document.querySelector('[data-lg-edit]')?.click();
+            await new Promise((r) => setTimeout(r, 150));
+            const editBannerVisible = !document.querySelector('#lg-edit-banner')?.classList.contains('hidden');
+            const submitTxt = document.querySelector('#lg-submit-label')?.textContent || '';
+            const nameInp2 = document.querySelector('#lg-rule-name');
+            nameInp2.value = 'UI測試複合規則_已修改';
+            nameInp2.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('#lg-create-form')?.requestSubmit();
+            await new Promise((r) => setTimeout(r, 350));
+            const updatedName = document.querySelector('#lg-rules-list .lg-rule-name')?.textContent || '';
+
+            // 點「試算」確認單條試算預覽區成功渲染
+            document.querySelector('[data-lg-test-one]')?.click();
+            await new Promise((r) => setTimeout(r, 350));
+            const singlePvVisible = Boolean(document.querySelector('#lg-batch-preview .lg-pv-box'));
+
+            return {
+              hasThr,
+              chipCount,
+              createdCount,
+              editBannerVisible,
+              submitTxt,
+              updatedName,
+              singlePvVisible,
+            };
+            """
+        )
+        assert lg_flow == {
+            "hasThr": True,
+            "chipCount": 3,
+            "createdCount": 1,
+            "editBannerVisible": True,
+            "submitTxt": "儲存修改",
+            "updatedName": "UI測試複合規則_已修改",
+            "singlePvVisible": True,
+        }
+
+        # ── G. 重複檔案查重面板 1280px 桌機與 360px 窄手機排版＋互動 ──
+        dup_bytes = _make_png((210, 90, 60), (240, 240))
+        (media_root / "dup_orig.png").write_bytes(dup_bytes)
+        (media_root / "dup_orig_1.png").write_bytes(dup_bytes)
+        app.state.media.sync_library(force=True)
+
+        cdp.eval_js(
+            """
+            const dupMod = await import('/js/features/duplicates_sheet.js');
+            await dupMod.openDuplicatesSubmodal({ useSubmodal: false });
+            """
+        )
+        time.sleep(0.35)
+        audit_dup_desk = _audit_screen(
+            cdp,
+            "duplicates_desktop_1280",
+            root_selector=".sheet.dup-sheet",
+            require_selector="#dup-delete-selected",
+        )
+        assert audit_dup_desk["issues"] == [], f"查重面板桌機排版異常：{audit_dup_desk['issues']}"
+
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 360, "height": 800, "deviceScaleFactor": 2, "mobile": True},
+        )
+        time.sleep(0.2)
+        audit_dup_mob = _audit_screen(
+            cdp,
+            "duplicates_mobile_360",
+            root_selector=".sheet.dup-sheet",
+            require_selector=".dup-group-card",
+        )
+        assert audit_dup_mob["issues"] == [], f"查重面板窄手機排版異常：{audit_dup_mob['issues']}"
+
+        dup_ui = cdp.eval_js(
+            """
+            const groups = document.querySelectorAll('.dup-group-card').length;
+            const copyBadges = document.querySelectorAll('.dup-copy-badge').length;
+            const delBtnText = document.querySelector('#dup-delete-selected')?.innerText || '';
+            return { groups, copyBadges, delBtnText };
+            """
+        )
+        assert dup_ui["groups"] == 1
+        assert dup_ui["copyBadges"] == 1
+        assert "1 項" in dup_ui["delBtnText"]
     finally:
         if cdp:
             cdp.close()

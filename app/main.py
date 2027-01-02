@@ -45,12 +45,7 @@ def create_app(
     security = SecurityManager(cfg, database)
     media = MediaService(cfg, database)
     ai_tagger = AITaggerService(cfg, database, media, chat_fn=ai_chat_fn)
-
-    def _on_download_saved(_saved_ids: list[str], _applied_tags: list[str]) -> None:
-        # 下載後由使用者手動刪差分再按「分析」，不再背景自動觸發 WD 或喚醒大模型
-        return
-
-    downloader = DownloadManager(cfg, database, media, on_media_saved=_on_download_saved)
+    downloader = DownloadManager(cfg, database, media)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):

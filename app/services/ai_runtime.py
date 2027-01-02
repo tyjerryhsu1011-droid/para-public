@@ -241,6 +241,15 @@ class OllamaRuntime:
         with self.lock:
             return dict(self.state)
 
+    def register_active_stream(self, client: httpx.Client) -> None:
+        with self._stream_lock:
+            self._active_stream_client = client
+
+    def unregister_active_stream(self, client: httpx.Client) -> None:
+        with self._stream_lock:
+            if self._active_stream_client is client:
+                self._active_stream_client = None
+
     def _get_http_client(self) -> httpx.Client:
         with self.lock:
             if self._http_client is None or self._http_client.is_closed:
@@ -275,7 +284,7 @@ class OllamaRuntime:
     @staticmethod
     def is_vision_model(name: str, manifest_path: Path | None = None) -> bool:
         low = name.lower()
-        # 純文字成人寫作／RP 微調家族明確標記為非視覺，防止誤設為看圖主模型
+        # 純文字寫作／對話微調家族明確標記為非視覺，防止誤設為看圖主模型
         if any(
             k in low
             for k in (
