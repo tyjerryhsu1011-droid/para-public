@@ -11,6 +11,11 @@ let _onDepthChange = null;
 let _modalReturnFocus = null;
 let _submodalReturnFocus = null;
 let _confirmReturnFocus = null;
+let _fullscreenOverlayProvider = null;
+
+export function setFullscreenOverlayProvider(fn) {
+  _fullscreenOverlayProvider = typeof fn === 'function' ? fn : null;
+}
 
 // 內容較豐富的寬視窗維持置中大視窗，其餘工具彈窗在電腦版改為右側抽屜
 const WIDE_MODAL_TYPES = new Set([
@@ -36,7 +41,9 @@ function getFocusableElements(root) {
   return [...root.querySelectorAll(FOCUSABLE_SELECTOR)].filter((el) => {
     if (el.closest('.hidden')) return false;
     const style = window.getComputedStyle(el);
-    return style.display !== 'none' && style.visibility !== 'hidden';
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    // 排除位於 display:none 祖先內的元素（如收合中的右側抽屜），避免 Tab 焦點穿透背景
+    return el.getClientRects().length > 0;
   });
 }
 
@@ -66,6 +73,8 @@ function getTopActiveDialogRoot() {
   if (isConfirmOpen()) return dom.confirmRoot;
   if (isSubmodalOpen()) return dom.submodalRoot;
   if (isModalOpen()) return dom.modalRoot;
+  const overlay = _fullscreenOverlayProvider?.();
+  if (overlay && !overlay.classList.contains('hidden')) return overlay;
   return null;
 }
 

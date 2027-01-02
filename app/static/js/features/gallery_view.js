@@ -372,6 +372,7 @@ export function createGalleryView({
       const details = Array.isArray(next.tag_details) ? next.tag_details : [];
       item.tag_details = details;
       item.tag_ids = Array.isArray(next.tag_ids) ? [...next.tag_ids] : details.map((d) => d.tag_id);
+      if (next.reviewed_at !== undefined) item.reviewed_at = next.reviewed_at;
       item.has_ai_tags = details.some((d) => d.source === 'ai');
       item.ai_tag_count = details.filter((d) => d.source === 'ai').length;
       const tile = dom.content.querySelector(`.media-tile[data-media-id="${CSS.escape(item.id)}"]`);
@@ -392,20 +393,16 @@ export function createGalleryView({
   }
 
   async function restoreItemsSnapshots(snaps) {
-    const restoredMap = {};
-    for (const s of snaps) {
-      const r = await api.setMediaTags(s.id, s.tag_ids, {
-        tag_entries: s.tag_details,
+    if (!Array.isArray(snaps) || snaps.length === 0) return;
+    const res = await api.batchRestoreMediaTags(
+      snaps.map((s) => ({
+        id: s.id,
+        tag_ids: s.tag_ids || [],
+        tag_details: s.tag_details || null,
         reviewed_at: s.reviewed_at ?? null,
-        update_reviewed: true,
-        apply_logic: false,
-      });
-      restoredMap[s.id] = {
-        tag_ids: r.tag_ids,
-        tag_details: r.tag_details,
-        reviewed_at: r.reviewed_at ?? s.reviewed_at ?? null,
-      };
-    }
+      })),
+    );
+    const restoredMap = res?.item_tags_map || {};
     events.emit('tags:changed', { silent: true });
     if (
       state.query.untagged

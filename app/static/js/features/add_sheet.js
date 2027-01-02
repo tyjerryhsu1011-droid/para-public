@@ -11,34 +11,46 @@ import { toast } from '../ui/toast.js';
 import { openCollectionEditorModal } from './collections_sheet.js';
 import { renderClipboardBar, syncDownloadStatusQuietly } from './downloads.js';
 
-// 僅保存在記憶體中，避免誤點外部遺失已填網址與標籤；送出成功或上鎖即清空
+// 僅保存在記憶體中，避免誤點外部遺失已填網址與標籤；未輸入內容或未主動改標籤時不殘留上下文標籤
 let addSheetDraft = {
   url: '',
   tagIds: null,
+  tagsDirty: false,
 };
 
 export function clearAddSheetDraft() {
-  addSheetDraft = { url: '', tagIds: null };
+  addSheetDraft = { url: '', tagIds: null, tagsDirty: false };
 }
 
 export function openAddSheet({ initialTab = 'url', initialUrl = '', initialTagIds = null } = {}) {
   let activeTab = initialTab;
+  const hasActiveDraft = Boolean(addSheetDraft.url.trim()) || addSheetDraft.tagsDirty;
   const fallbackTags = Array.isArray(initialTagIds)
     ? initialTagIds
-    : (Array.isArray(addSheetDraft.tagIds) ? addSheetDraft.tagIds : getDefaultAddTagIds());
+    : (hasActiveDraft && Array.isArray(addSheetDraft.tagIds) ? addSheetDraft.tagIds : getDefaultAddTagIds());
   const selectedTagIds = new Set(fallbackTags);
   let urlDraft = initialUrl ? String(initialUrl) : (addSheetDraft.url || '');
+  let tagsDirty = hasActiveDraft ? addSheetDraft.tagsDirty : false;
   let pickedFiles = [];
 
   const syncDraft = () => {
-    addSheetDraft.url = urlDraft;
-    addSheetDraft.tagIds = [...selectedTagIds];
+    if (!urlDraft.trim() && !tagsDirty) {
+      addSheetDraft = { url: '', tagIds: null, tagsDirty: false };
+      return;
+    }
+    addSheetDraft = {
+      url: urlDraft,
+      tagIds: [...selectedTagIds],
+      tagsDirty,
+    };
   };
-  syncDraft();
 
   function mountPicker(host, hintEl) {
-    const updateHint = () => {
-      syncDraft();
+    const updateHint = (markDirty = false) => {
+      if (markDirty) {
+        tagsDirty = true;
+        syncDraft();
+      }
       if (!hintEl) return;
       hintEl.textContent = selectedTagIds.size === 0
         ? '未選標籤，將歸入「未加標籤」'
@@ -47,10 +59,14 @@ export function openAddSheet({ initialTab = 'url', initialUrl = '', initialTagId
     mountTagChipPicker({
       container: host,
       selectedIds: selectedTagIds,
-      onChange: updateHint,
-      onTagCreated: () => events.emit('tags:changed', { silent: true }),
+      onChange: () => updateHint(true),
+      onTagCreated: () => {
+        tagsDirty = true;
+        syncDraft();
+        events.emit('tags:changed', { silent: true });
+      },
     });
-    updateHint();
+    updateHint(false);
   }
 
   function renderBody() {

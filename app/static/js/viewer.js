@@ -32,6 +32,7 @@ export function createViewer({
   let tagStripExpanded = false;
   let drawerOpen = false;
   let drawerSearch = '';
+  let drawerComposing = false;
   let videoMuted = true;
   let returnFocusEl = null;
 
@@ -174,10 +175,7 @@ export function createViewer({
     strip.innerHTML = buildTagStripHtml(item);
   }
 
-  function buildDrawerBodyHtml(item) {
-    const details = (typeof getTagDetails === 'function' ? getTagDetails(item) : []) || [];
-    const aiTags = details.filter((d) => d.source === 'ai');
-    const manualTags = details.filter((d) => d.source !== 'ai');
+  function buildDrawerPoolHtml(item) {
     const itemTagSet = new Set(item.tag_ids || []);
     const allTags = (typeof getAllTags === 'function' ? getAllTags() : []).filter((t) => !t.is_format_tag);
     const q = drawerSearch.trim().toLowerCase();
@@ -185,6 +183,30 @@ export function createViewer({
       ? allTags.filter((t) => t.name.toLowerCase().includes(q))
       : allTags.filter((t) => !itemTagSet.has(t.id));
     const exactExists = q && allTags.some((t) => t.name.toLowerCase() === q);
+
+    return `
+      ${q && !exactExists ? `
+        <button type="button" class="tcp-quick-create" id="vd-quick-create">
+          ${ICONS.plus}<span>建立並加上「${escapeHtml(drawerSearch.trim())}」</span>
+        </button>
+      ` : ''}
+      <div class="vd-chip-wrap vd-pool">
+        ${filteredPool.slice(0, 48).map((t) => {
+          const exists = itemTagSet.has(t.id);
+          return `
+            <button type="button" class="vd-chip ${exists ? 'is-active' : ''}" data-vd-add="${escapeHtml(t.id)}" ${exists ? `title="此圖已有「${escapeHtml(t.name)}」"` : ''}>
+              <span>${exists ? '✓ ' : '+ '}${escapeHtml(t.name)}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function buildDrawerBodyHtml(item) {
+    const details = (typeof getTagDetails === 'function' ? getTagDetails(item) : []) || [];
+    const aiTags = details.filter((d) => d.source === 'ai');
+    const manualTags = details.filter((d) => d.source !== 'ai');
 
     return `
       ${aiTags.length > 0 ? `
@@ -232,18 +254,7 @@ export function createViewer({
           <span class="search-input-icon">${ICONS.search}</span>
           <input id="vd-tag-search" class="input vd-search-input" type="search" value="${escapeHtml(drawerSearch)}" placeholder="搜尋或新建標籤…" autocomplete="off">
         </div>
-        ${q && !exactExists ? `
-          <button type="button" class="tcp-quick-create" id="vd-quick-create">
-            ${ICONS.plus}<span>建立並加上「${escapeHtml(drawerSearch.trim())}」</span>
-          </button>
-        ` : ''}
-        <div class="vd-chip-wrap vd-pool">
-          ${filteredPool.slice(0, 48).map((t) => `
-            <button type="button" class="vd-chip ${itemTagSet.has(t.id) ? 'is-active' : ''}" data-vd-add="${escapeHtml(t.id)}">
-              <span>+ ${escapeHtml(t.name)}</span>
-            </button>
-          `).join('')}
-        </div>
+        <div id="vd-pool-host">${buildDrawerPoolHtml(item)}</div>
       </div>
 
       <div class="vd-sec">
@@ -251,6 +262,13 @@ export function createViewer({
         <textarea id="vd-note-input" class="textarea tr-note-ta" rows="3" maxlength="500" placeholder="寫幾句這張圖的看點或重點…">${escapeHtml(item.user_note || '')}</textarea>
       </div>
     `;
+  }
+
+  function refreshDrawerPool(item) {
+    const poolHost = rootEl.querySelector('#vd-pool-host');
+    if (!poolHost || !item) return;
+    poolHost.innerHTML = buildDrawerPoolHtml(item);
+    bindDrawerPoolEvents(poolHost, item);
   }
 
   function renderDrawerBody() {
@@ -268,6 +286,48 @@ export function createViewer({
         if (selStart !== null) inp.setSelectionRange(selStart, selStart);
       }
     }
+  }
+
+  function bindDrawerPoolEvents(poolHost, item) {
+    poolHost.querySelectorAll('[data-vd-add]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.dataset.vdAdd;
+        if (!tid) return;
+        const allTags = (typeof getAllTags === 'function' ? getAllTags() : []);
+        const tagObj = allTags.find((t) => t.id === tid);
+        // 搜尋區僅做「加入」不做反向移除，避免誤按 Enter／點擊無聲拔除既有標籤
+        if ((item.tag_ids || []).includes(tid)) {
+          toast(`此圖已有「${tagObj?.name || '此標籤'}」`);
+          return;
+        }
+        const prev = snapshotItem(item);
+        try {
+          const res = await api.patchMediaTags(item.id, { add_tag_ids: [tid] });
+          pushItemUndo(item, prev, '加上標籤');
+          applyMutationResponse(item, res);
+        } catch (err) {
+          toast(err.detail || '更新標籤失敗', true);
+        }
+      });
+    });
+
+    poolHost.querySelector('#vd-quick-create')?.addEventListener('click', async () => {
+      const name = drawerSearch.trim();
+      if (!name) return;
+      try {
+        const created = await api.createTag(name);
+        upsertTagInState(created);
+        drawerSearch = '';
+        const prev = snapshotItem(item);
+        const res = await api.patchMediaTags(item.id, { add_tag_ids: [created.id] });
+        pushItemUndo(item, prev, `加上「${created.name}」`);
+        applyMutationResponse(item, res);
+        events.emit('tags:changed', { silent: true });
+        toast(`已建立並加上「${created.name}」`);
+      } catch (err) {
+        toast(err.detail || '建立標籤失敗', true);
+      }
+    });
   }
 
   function bindDrawerEvents(body, item) {
@@ -347,53 +407,51 @@ export function createViewer({
       });
     });
 
-    body.querySelectorAll('[data-vd-add]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const tid = btn.dataset.vdAdd;
-        if (!tid) return;
-        const prev = snapshotItem(item);
-        const has = (item.tag_ids || []).includes(tid);
-        try {
-          const res = await api.patchMediaTags(item.id, has ? { remove_tag_ids: [tid] } : { add_tag_ids: [tid] });
-          pushItemUndo(item, prev, has ? '移除標籤' : '加上標籤');
-          applyMutationResponse(item, res);
-        } catch (err) {
-          toast(err.detail || '更新標籤失敗', true);
-        }
-      });
-    });
+    const poolHost = body.querySelector('#vd-pool-host');
+    if (poolHost) bindDrawerPoolEvents(poolHost, item);
 
     const searchInp = body.querySelector('#vd-tag-search');
-    searchInp?.addEventListener('input', () => {
+    searchInp?.addEventListener('compositionstart', () => {
+      drawerComposing = true;
+    });
+    searchInp?.addEventListener('compositionend', () => {
+      drawerComposing = false;
       drawerSearch = searchInp.value;
-      renderDrawerBody();
+      refreshDrawerPool(item);
+    });
+    searchInp?.addEventListener('input', (e) => {
+      drawerSearch = searchInp.value;
+      // 保留輸入法組字期間的 input 元素，僅刷新候選清單避免注音／拼音重複損毀
+      if (drawerComposing || e.isComposing) return;
+      refreshDrawerPool(item);
     });
     searchInp?.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         searchInp.blur();
       } else if (e.key === 'Enter') {
+        if (drawerComposing || e.isComposing) return;
         e.preventDefault();
-        const first = body.querySelector('.vd-pool [data-vd-add]') || body.querySelector('#vd-quick-create');
-        first?.click();
-      }
-    });
-
-    body.querySelector('#vd-quick-create')?.addEventListener('click', async () => {
-      const name = drawerSearch.trim();
-      if (!name) return;
-      try {
-        const created = await api.createTag(name);
-        upsertTagInState(created);
-        drawerSearch = '';
-        const prev = snapshotItem(item);
-        const res = await api.patchMediaTags(item.id, { add_tag_ids: [created.id] });
-        pushItemUndo(item, prev, `加上「${created.name}」`);
-        applyMutationResponse(item, res);
-        events.emit('tags:changed', { silent: true });
-        toast(`已建立並加上「${created.name}」`);
-      } catch (err) {
-        toast(err.detail || '建立標籤失敗', true);
+        const curPool = body.querySelector('#vd-pool-host');
+        const q = drawerSearch.trim().toLowerCase();
+        const allTags = (typeof getAllTags === 'function' ? getAllTags() : []).filter((t) => !t.is_format_tag);
+        const exact = q ? allTags.find((t) => t.name.toLowerCase() === q) : null;
+        if (exact && (item.tag_ids || []).includes(exact.id)) {
+          toast(`此圖已有「${exact.name}」`);
+          return;
+        }
+        const firstUnattached = curPool?.querySelector('[data-vd-add]:not(.is-active)');
+        if (firstUnattached) {
+          firstUnattached.click();
+          return;
+        }
+        const createBtn = curPool?.querySelector('#vd-quick-create');
+        if (createBtn) {
+          createBtn.click();
+          return;
+        }
+        const anyMatch = curPool?.querySelector('[data-vd-add]');
+        if (anyMatch) anyMatch.click();
       }
     });
 
@@ -848,10 +906,14 @@ export function createViewer({
     }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); step(1); }
-    else if (e.key === ' ' && activeVideoEl) {
-      e.preventDefault();
-      if (activeVideoEl.paused) activeVideoEl.play().catch(() => {});
-      else activeVideoEl.pause();
+    else if (e.key === ' ') {
+      if (activeVideoEl) {
+        e.preventDefault();
+        if (activeVideoEl.paused) activeVideoEl.play().catch(() => {});
+        else activeVideoEl.pause();
+      } else if (!active || active === rootEl || active.id === 'vw-stage') {
+        e.preventDefault();
+      }
     } else if ((e.key === 'm' || e.key === 'M') && activeVideoEl) {
       e.preventDefault();
       videoMuted = !videoMuted;
@@ -880,10 +942,13 @@ export function createViewer({
     tagStripExpanded = false;
     drawerOpen = false;
     drawerSearch = '';
+    drawerComposing = false;
+    rootEl.tabIndex = -1;
     rootEl.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     renderCurrent();
-    requestAnimationFrame(() => rootEl.querySelector('#vw-close-btn')?.focus({ preventScroll: true }));
+    // 焦點停在檢視器容器本身而非關閉鈕，避免按空白鍵直接關掉圖片
+    requestAnimationFrame(() => rootEl.focus({ preventScroll: true }));
   }
 
   function close() {

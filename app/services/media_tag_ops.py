@@ -674,6 +674,113 @@ class MediaTagOpsService:
             "item_tags_map": item_tags_map,
         }
 
+    def batch_restore_tags(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """單一交易原子復原多筆圖片的標籤快照（含來源／信心值／證據與審核時間），杜絕逐筆請求中斷只救一半。"""
+        if not items:
+            return {"ok": True, "restored": 0, "item_tags_map": {}}
+        now = time.time()
+        deduped: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for raw in items:
+            mid = str(raw.get("id") or "").strip()
+            if not mid or mid in seen:
+                continue
+            seen.add(mid)
+            deduped.append(raw)
+        if not deduped:
+            return {"ok": True, "restored": 0, "item_tags_map": {}}
+
+        req_mids = [str(r["id"]).strip() for r in deduped]
+        restored_ids: list[str] = []
+
+        with self.db.session() as conn:
+            existing_tags = {str(r[0]) for r in conn.execute("SELECT id FROM tags").fetchall()}
+            existing_media: set[str] = set()
+            for offset in range(0, len(req_mids), 400):
+                chunk = req_mids[offset : offset + 400]
+                ph = ",".join("?" for _ in chunk)
+                for r in conn.execute(
+                    f"SELECT id FROM media_items WHERE id IN ({ph})", tuple(chunk)
+                ).fetchall():
+                    existing_media.add(str(r[0]))
+
+            rev_updates: list[tuple[Any, str]] = []
+            for raw in deduped:
+                mid = str(raw["id"]).strip()
+                if mid not in existing_media:
+                    continue
+                entries = raw.get("tag_details")
+                conn.execute("DELETE FROM media_tags WHERE media_id = ?", (mid,))
+                insert_rows: list[tuple[Any, ...]] = []
+                valid_tag_ids: list[str] = []
+
+                if isinstance(entries, list):
+                    used_tids: set[str] = set()
+                    for e in entries:
+                        tid = str(e.get("tag_id") or "").strip()
+                        if not tid or tid in used_tids or tid not in existing_tags:
+                            continue
+                        used_tids.add(tid)
+                        src = str(e.get("source") or "manual")
+                        if src not in ("manual", "ai", "auto_format"):
+                            src = "manual"
+                        insert_rows.append(
+                            (mid, tid, now, src, e.get("confidence"), str(e.get("evidence") or ""), now)
+                        )
+                        valid_tag_ids.append(tid)
+                else:
+                    used_tids = set()
+                    for tid_raw in raw.get("tag_ids") or []:
+                        tid = str(tid_raw).strip()
+                        if not tid or tid in used_tids or tid not in existing_tags:
+                            continue
+                        used_tids.add(tid)
+                        insert_rows.append((mid, tid, now, "manual", None, "", now))
+                        valid_tag_ids.append(tid)
+
+                if insert_rows:
+                    conn.executemany(
+                        """
+                        INSERT OR REPLACE INTO media_tags
+                            (media_id, tag_id, created_at, source, confidence, evidence, assigned_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        insert_rows,
+                    )
+                    ph_v = ",".join("?" for _ in valid_tag_ids)
+                    conn.execute(
+                        f"DELETE FROM media_tag_rejections WHERE media_id = ? AND tag_id IN ({ph_v})",
+                        (mid, *valid_tag_ids),
+                    )
+                rev_updates.append((raw.get("reviewed_at"), mid))
+                restored_ids.append(mid)
+
+            if rev_updates:
+                conn.executemany(
+                    "UPDATE media_items SET manual_reviewed_at = ? WHERE id = ?",
+                    rev_updates,
+                )
+
+            details_map = load_tag_details_map(conn, restored_ids) if restored_ids else {}
+            rev_map: dict[str, Any] = {}
+            for offset in range(0, len(restored_ids), 400):
+                chunk = restored_ids[offset : offset + 400]
+                ph = ",".join("?" for _ in chunk)
+                for r in conn.execute(
+                    f"SELECT id, manual_reviewed_at FROM media_items WHERE id IN ({ph})", tuple(chunk)
+                ).fetchall():
+                    rev_map[str(r["id"])] = r["manual_reviewed_at"]
+
+        item_tags_map = {
+            mid: {
+                "tag_ids": [d["tag_id"] for d in details_map.get(mid, [])],
+                "tag_details": details_map.get(mid, []),
+                "reviewed_at": rev_map.get(mid),
+            }
+            for mid in restored_ids
+        }
+        return {"ok": True, "restored": len(restored_ids), "item_tags_map": item_tags_map}
+
     def update_media_note(self, media_id: str, note: str) -> dict[str, Any]:
         clean = str(note or "").replace("\r\n", "\n").strip()[:500]
         with self.db.session() as conn:

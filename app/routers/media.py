@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from app.deps import get_media, require_auth
 from app.infra.fs_utils import MIME_OVERRIDES, guess_mime, safe_unlink, sanitize_filename
 from app.schemas.models import (
+    BatchRestoreTagsBody,
     BatchTagsBody,
     BatchThumbsBody,
     DeleteMediaBody,
@@ -215,6 +216,15 @@ def post_batch_media_tags(body: BatchTagsBody, request: Request):
             mark_reviewed=body.mark_reviewed,
             apply_logic=body.apply_logic,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/tags/batch-restore")
+def post_batch_restore_media_tags(body: BatchRestoreTagsBody, request: Request):
+    try:
+        items_payload = [it.model_dump() for it in body.items]
+        return get_media(request).batch_restore_tags(items_payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

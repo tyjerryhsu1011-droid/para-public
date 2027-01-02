@@ -18,6 +18,7 @@ import {
   openModal,
   openSubmodal,
   closeSubmodal,
+  setFullscreenOverlayProvider,
 } from './core/modal_manager.js';
 import {
   applyTagsPayload,
@@ -501,6 +502,13 @@ const viewer = createViewer({
       toast(err.detail || '刪除失敗', true);
     }
   },
+});
+
+setFullscreenOverlayProvider(() => {
+  const tr = document.getElementById('triage-root');
+  if (tr && !tr.classList.contains('hidden')) return tr;
+  if (dom.viewerRoot && !dom.viewerRoot.classList.contains('hidden')) return dom.viewerRoot;
+  return null;
 });
 
 const homeView = createHomeView({

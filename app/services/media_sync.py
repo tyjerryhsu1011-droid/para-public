@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 import secrets
 import threading
@@ -17,10 +18,18 @@ from app.infra.fs_utils import (
     media_kind,
     safe_unlink,
 )
+from app.services.media_dedup import compute_file_sha256
+
+logger = logging.getLogger(__name__)
 
 # 目錄 mtime 簽章不變時長週期兜底一次（30 分鐘），徹底消除 300s 輪詢對 SSD 的空轉掃描
 _FALLBACK_FULL_SYNC_SECONDS = 1800.0
 _ORPHAN_CLEANUP_INTERVAL = 1800.0
+# 自動內嵌 SHA-256 的單檔上限，避免超大影片拖慢同步
+_AUTO_HASH_MAX_BYTES = 200 * 1024 * 1024
+# 同步時自動刪除的熔斷門檻：既有紀錄達 5 筆且消失比例達 50% 以上時拒刪，防外接碟斷線／改資料夾名清空全庫
+_MASS_DELETE_MIN_ITEMS = 5
+_MASS_DELETE_RATIO = 0.5
 
 
 class MediaSyncService:
@@ -33,6 +42,15 @@ class MediaSyncService:
         self._last_orphan_cleanup_at: float = 0.0
         self._initial_folder_import_done: bool = False
         self._format_backfill_done: bool = False
+        self.last_sync_warning: str = ""
+
+    def _safe_sha256(self, file_path: Path, size: int) -> str | None:
+        if size <= 0 or size > _AUTO_HASH_MAX_BYTES:
+            return None
+        try:
+            return compute_file_sha256(file_path)
+        except OSError:
+            return None
 
     def invalidate_cache(self) -> None:
         self._last_sync_at = 0.0
@@ -277,12 +295,18 @@ class MediaSyncService:
 
         return ingested_ids
 
-    def sync_library(self, force: bool = True) -> None:
-        """統一索引 media_root 下所有圖影（目錄無變動直接零寫入跳過）。"""
+    def sync_library(self, force: bool = True, *, allow_mass_delete: bool = False) -> None:
+        """統一索引 media_root 下所有圖影（目錄無變動直接零寫入跳過，斷線／大量消失自動熔斷防清庫）。"""
         with self.sync_lock:
             now_mono = time.monotonic()
             media_root = self.config.media_root
-            if not media_root.exists():
+            if not media_root.exists() or not media_root.is_dir():
+                with self.db.read() as rconn:
+                    db_count = int(rconn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0])
+                if db_count > 0:
+                    self.last_sync_warning = f"圖庫資料夾不存在或未掛載（{media_root}），已中止同步以保護 {db_count} 筆紀錄。"
+                    logger.warning(self.last_sync_warning)
+                    return
                 media_root.mkdir(parents=True, exist_ok=True)
             dir_sig = self._compute_dir_signature(media_root)
 
@@ -338,9 +362,10 @@ class MediaSyncService:
             }
 
             matched_media_ids: set[str] = set()
-            to_rename: list[tuple[str, str]] = []
-            to_update: list[tuple[str, str, str, int, float, str]] = []
-            to_insert: list[tuple[str, str, str, str, int, float]] = []
+            to_rename: list[tuple[str, str, str, float, str | None, str]] = []
+            to_update: list[tuple[str, str, str, int, float, str | None, str]] = []
+            to_insert: list[tuple[str, str, str, str, int, float, str | None]] = []
+            unmatched_new: list[tuple[str, str, str, int, float]] = []
             auto_tag_candidates: list[tuple[str, str, str, str]] = []
             thumbs_to_delete: list[str] = []
 
@@ -354,23 +379,103 @@ class MediaSyncService:
                     same_stat = old["size"] == size and abs(float(old["mtime"]) - mtime) < 1e-6
                     if same_stat:
                         if old["rel_path"] != rel_path:
-                            to_rename.append((rel_path, old["id"]))
+                            to_rename.append((rel_path, kind, ext, mtime, old.get("content_hash"), old["id"]))
                     else:
                         if old["thumb_file"]:
                             thumbs_to_delete.append(old["thumb_file"])
-                        to_update.append((rel_path, kind, ext, size, mtime, old["id"]))
+                        to_update.append((rel_path, kind, ext, size, mtime, None, old["id"]))
                         auto_tag_candidates.append((old["id"], rel_path, kind, ext))
                 else:
+                    unmatched_new.append((rel_path, kind, ext, size, mtime))
+
+            # 外部改檔名／搬移保留原 ID、標籤與備註：優先以 (size, sha256) 精準配對，其次以唯一 (kind, ext, size, mtime) 兜底
+            if unmatched_new:
+                missing_rows = [row for row in existing_media_rows if row["id"] not in matched_media_ids]
+                if missing_rows:
+                    missing_by_size_hash: dict[tuple[int, str], list[dict[str, Any]]] = {}
+                    missing_sizes_with_hash: set[int] = set()
+                    missing_legacy_key: dict[tuple[str, str, int, int], list[dict[str, Any]]] = {}
+
+                    for row in missing_rows:
+                        rsz = int(row["size"] or 0)
+                        rh = str(row.get("content_hash") or "").strip()
+                        if rsz > 0 and rh:
+                            missing_by_size_hash.setdefault((rsz, rh), []).append(row)
+                            missing_sizes_with_hash.add(rsz)
+                        elif rsz > 0:
+                            lkey = (str(row["kind"]), str(row["ext"]), rsz, int(round(float(row["mtime"] or 0.0) * 1000)))
+                            missing_legacy_key.setdefault(lkey, []).append(row)
+
+                    still_unmatched: list[tuple[str, str, str, int, float]] = []
+                    new_hash_cache: dict[str, str | None] = {}
+                    for entry in unmatched_new:
+                        rel_path, kind, ext, size, mtime = entry
+                        if size in missing_sizes_with_hash:
+                            digest = self._safe_sha256(media_root / rel_path, size)
+                            new_hash_cache[rel_path] = digest
+                            if digest:
+                                cands = missing_by_size_hash.get((size, digest))
+                                if cands:
+                                    matched_row = cands.pop(0)
+                                    matched_media_ids.add(matched_row["id"])
+                                    to_rename.append((rel_path, kind, ext, mtime, digest, matched_row["id"]))
+                                    continue
+                        still_unmatched.append(entry)
+
+                    # 第二輪：舊紀錄尚無 content_hash 時，僅接受一對一唯一的 (kind, ext, size, mtime_ms)
+                    new_legacy_buckets: dict[tuple[str, str, int, int], list[tuple[str, str, str, int, float]]] = {}
+                    for entry in still_unmatched:
+                        rel_path, kind, ext, size, mtime = entry
+                        lkey = (kind, ext, size, int(round(mtime * 1000)))
+                        new_legacy_buckets.setdefault(lkey, []).append(entry)
+
+                    unmatched_new = []
+                    for entry in still_unmatched:
+                        rel_path, kind, ext, size, mtime = entry
+                        lkey = (kind, ext, size, int(round(mtime * 1000)))
+                        mcands = missing_legacy_key.get(lkey)
+                        ncands = new_legacy_buckets.get(lkey)
+                        if mcands and ncands and len(mcands) == 1 and len(ncands) == 1 and mcands[0]["id"] not in matched_media_ids:
+                            matched_row = mcands.pop(0)
+                            matched_media_ids.add(matched_row["id"])
+                            digest = new_hash_cache.get(rel_path)
+                            if rel_path not in new_hash_cache:
+                                digest = self._safe_sha256(media_root / rel_path, size)
+                            to_rename.append((rel_path, kind, ext, mtime, digest, matched_row["id"]))
+                            continue
+                        unmatched_new.append(entry)
+
+                for rel_path, kind, ext, size, mtime in unmatched_new:
                     media_id = f"m_{secrets.token_hex(6)}"
-                    to_insert.append((media_id, rel_path, kind, ext, size, mtime))
+                    to_insert.append((media_id, rel_path, kind, ext, size, mtime, None))
                     auto_tag_candidates.append((media_id, rel_path, kind, ext))
 
             deleted_media_ids: list[str] = []
+            deleted_thumbs: list[str] = []
             for row in existing_media_rows:
                 if row["id"] not in matched_media_ids:
                     deleted_media_ids.append(row["id"])
                     if row["thumb_file"]:
-                        thumbs_to_delete.append(row["thumb_file"])
+                        deleted_thumbs.append(row["thumb_file"])
+
+            # 斷線／大量消失熔斷：避免圖庫未掛載或改資料夾名時把標籤與備註一次清光
+            skip_delete = False
+            if deleted_media_ids and not allow_mass_delete:
+                total_existing = len(existing_media_rows)
+                if len(scanned_files) == 0 and total_existing > 0:
+                    skip_delete = True
+                elif total_existing >= _MASS_DELETE_MIN_ITEMS and (len(deleted_media_ids) / total_existing) >= _MASS_DELETE_RATIO:
+                    skip_delete = True
+            if skip_delete:
+                self.last_sync_warning = (
+                    f"偵測到 {len(deleted_media_ids)}/{len(existing_media_rows)} 筆檔案同時消失，"
+                    "已暫停自動清除以保護標籤與備註（請確認圖庫資料夾是否已掛載或改名）。"
+                )
+                logger.warning(self.last_sync_warning)
+                deleted_media_ids = []
+            else:
+                self.last_sync_warning = ""
+                thumbs_to_delete.extend(deleted_thumbs)
 
             has_db_changes = bool(
                 to_rename
@@ -387,13 +492,16 @@ class MediaSyncService:
             if has_db_changes:
                 with self.db.session() as conn:
                     if to_rename:
-                        conn.executemany("UPDATE media_items SET rel_path = ? WHERE id = ?", to_rename)
+                        conn.executemany(
+                            "UPDATE media_items SET rel_path = ?, kind = ?, ext = ?, mtime = ?, content_hash = COALESCE(?, content_hash) WHERE id = ?",
+                            to_rename,
+                        )
                     if to_update:
                         conn.executemany(
                             """
                             UPDATE media_items
                             SET rel_path = ?, kind = ?, ext = ?, size = ?, mtime = ?,
-                                width = NULL, height = NULL, duration = NULL, thumb_file = NULL
+                                content_hash = ?, width = NULL, height = NULL, duration = NULL, thumb_file = NULL
                             WHERE id = ?
                             """,
                             to_update,
@@ -402,10 +510,10 @@ class MediaSyncService:
                         conn.executemany(
                             """
                             INSERT INTO media_items
-                                (id, rel_path, category_id, kind, ext, size, mtime, created_at)
-                            VALUES (?, ?, '', ?, ?, ?, ?, ?)
+                                (id, rel_path, category_id, kind, ext, size, mtime, content_hash, created_at)
+                            VALUES (?, ?, '', ?, ?, ?, ?, ?, ?)
                             """,
-                            [(mid, rel, k, e, sz, mt, now) for mid, rel, k, e, sz, mt in to_insert],
+                            [(mid, rel, k, e, sz, mt, ch, now) for mid, rel, k, e, sz, mt, ch in to_insert],
                         )
                     if deleted_media_ids:
                         ph_del = ",".join("?" for _ in deleted_media_ids)

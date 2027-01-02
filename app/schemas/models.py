@@ -190,6 +190,17 @@ class BatchTagsBody(BaseModel):
     apply_logic: bool = True
 
 
+class BatchRestoreItem(BaseModel):
+    id: str
+    tag_ids: list[str] = []
+    tag_details: list[dict[str, Any]] | None = None
+    reviewed_at: float | None = None
+
+
+class BatchRestoreTagsBody(BaseModel):
+    items: list[BatchRestoreItem] = []
+
+
 class BatchThumbsBody(BaseModel):
     media_ids: list[str]
     mode: str | None = None

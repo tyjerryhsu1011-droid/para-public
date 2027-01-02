@@ -108,6 +108,10 @@ export function initNavHistory({
         if (hasActiveCoverEditor()) closeActiveCoverEditor();
         else closeSubmodal();
       } else if (isModalOpen()) { e.preventDefault(); closeModal(); }
+      else if (!isTriageOpen() && !isViewerOpen() && state.view === 'gallery' && state.selectMode) {
+        e.preventDefault();
+        exitSelectMode();
+      }
     } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !isTriageOpen()) {
       const active = document.activeElement;
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;

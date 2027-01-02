@@ -111,6 +111,7 @@ class MediaService:
             unlink_thumb_fn=self.thumb_svc.unlink_thumb_if_unused,
             evict_mem_cache=self.thumb_svc.mem_cache.evict_id,
             clear_pending_views_fn=self.query_svc.clear_pending_views,
+            flush_views_fn=self.query_svc.flush_pending_views,
         )
         self.dedup_svc = MediaDedupService(
             config,
@@ -281,6 +282,9 @@ class MediaService:
 
     def batch_update_tags(self, media_ids: list[str], *args: Any, **kwargs: Any) -> dict[str, Any]:
         return self.query_svc.batch_update_tags(media_ids, *args, **kwargs)
+
+    def batch_restore_tags(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        return self.query_svc.tag_ops.batch_restore_tags(items)
 
     def save_uploaded_path(
         self,

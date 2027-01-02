@@ -23,6 +23,7 @@ export function createTriageController({
   let title = '極速整理';
   let videoMuted = true;
   let searchKeyword = '';
+  let searchComposing = false;
   let showHelp = false;
   let stats = { confirmed: 0, stripped: 0, trashed: 0 };
   let activeVideoEl = null;
@@ -299,14 +300,59 @@ export function createTriageController({
     return true;
   }
 
-  function buildControlsHtml(item) {
-    const details = getTagDetailsWithNames(item);
+  function buildSearchResultsHtml(item) {
     const itemTagSet = new Set(item.tag_ids || []);
+    const allQuickTags = getQuickTags();
     const q = searchKeyword.trim().toLowerCase();
     const extraTags = q
-      ? state.tags.filter((t) => !t.is_format_tag && t.name.toLowerCase().includes(q))
-      : getQuickTags();
-    const exactExists = q && state.tags.some((t) => t.name.toLowerCase() === q);
+      ? allQuickTags.filter((t) => t.name.toLowerCase().includes(q))
+      : allQuickTags;
+    const exactExists = q && allQuickTags.some((t) => t.name.toLowerCase() === q);
+    return `
+      ${q && !exactExists ? `
+        <button type="button" class="tcp-quick-create" id="tr-quick-create">
+          ${ICONS.plus}<span>建立並套用「${escapeHtml(searchKeyword.trim())}」</span>
+        </button>
+      ` : ''}
+      <div class="tr-extra-grid">
+        ${extraTags.slice(0, 48).map((t) => `
+          <button type="button" class="tag-chip ${itemTagSet.has(t.id) ? 'active' : ''}" data-tr-toggle="${escapeHtml(t.id)}">
+            <span>${escapeHtml(t.name)}</span>
+          </button>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function refreshSearchResults() {
+    const item = currentItem();
+    const host = rootEl?.querySelector('#tr-search-results');
+    if (!item || !host) return;
+    host.innerHTML = buildSearchResultsHtml(item);
+    bindSearchResultEvents(host);
+  }
+
+  function bindSearchResultEvents(host) {
+    host.querySelectorAll('[data-tr-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => toggleTagOnCurrent(btn.dataset.trToggle));
+    });
+    host.querySelector('#tr-quick-create')?.addEventListener('click', async () => {
+      const name = searchKeyword.trim();
+      if (!name) return;
+      try {
+        const created = await api.createTag(name);
+        upsertTagInState(created);
+        searchKeyword = '';
+        await toggleTagOnCurrent(created.id);
+        toast(`已建立並套用「${created.name}」`);
+      } catch (err) {
+        toast(err.detail || '建立失敗', true);
+      }
+    });
+  }
+
+  function buildControlsHtml(item) {
+    const details = getTagDetailsWithNames(item);
 
     return `
       <div class="tr-section">
@@ -357,18 +403,7 @@ export function createTriageController({
           <span class="search-input-icon">${ICONS.search}</span>
           <input id="tr-tag-search" class="input" type="search" value="${escapeHtml(searchKeyword)}" placeholder="搜尋標籤或新建 (按 / 聚焦)…" autocomplete="off">
         </div>
-        ${q && !exactExists ? `
-          <button type="button" class="tcp-quick-create" id="tr-quick-create">
-            ${ICONS.plus}<span>建立並套用「${escapeHtml(searchKeyword.trim())}」</span>
-          </button>
-        ` : ''}
-        <div class="tr-extra-grid">
-          ${extraTags.slice(0, 48).map((t) => `
-            <button type="button" class="tag-chip ${itemTagSet.has(t.id) ? 'active' : ''}" data-tr-toggle="${escapeHtml(t.id)}">
-              <span>${escapeHtml(t.name)}</span>
-            </button>
-          `).join('')}
-        </div>
+        <div id="tr-search-results">${buildSearchResultsHtml(item)}</div>
       </div>
     `;
   }
@@ -395,9 +430,8 @@ export function createTriageController({
     panel.querySelectorAll('[data-tr-remove]').forEach((btn) => {
       btn.addEventListener('click', () => toggleTagOnCurrent(btn.dataset.trRemove));
     });
-    panel.querySelectorAll('[data-tr-toggle]').forEach((btn) => {
-      btn.addEventListener('click', () => toggleTagOnCurrent(btn.dataset.trToggle));
-    });
+    const resultsHost = panel.querySelector('#tr-search-results');
+    if (resultsHost) bindSearchResultEvents(resultsHost);
     panel.querySelector('#tr-strip-ai')?.addEventListener('click', stripAllAiOnCurrent);
     panel.querySelector('#tr-confirm-stay')?.addEventListener('click', () => confirmCurrent({ advance: false }));
 
@@ -419,32 +453,38 @@ export function createTriageController({
     });
 
     const searchEl = panel.querySelector('#tr-tag-search');
-    searchEl?.addEventListener('input', () => {
+    searchEl?.addEventListener('compositionstart', () => {
+      searchComposing = true;
+    });
+    searchEl?.addEventListener('compositionend', () => {
+      searchComposing = false;
       searchKeyword = searchEl.value;
-      renderControlsOnly();
+      refreshSearchResults();
+    });
+    searchEl?.addEventListener('input', (e) => {
+      searchKeyword = searchEl.value;
+      // 僅更新候選結果區塊，絕不重繪輸入框本體以免打斷中文輸入法
+      if (searchComposing || e.isComposing) return;
+      refreshSearchResults();
     });
     searchEl?.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         searchEl.blur();
       } else if (e.key === 'Enter') {
+        if (searchComposing || e.isComposing) return;
         e.preventDefault();
-        const firstBtn = panel.querySelector('.tr-extra-grid [data-tr-toggle]') || panel.querySelector('#tr-quick-create');
-        firstBtn?.click();
-      }
-    });
-
-    panel.querySelector('#tr-quick-create')?.addEventListener('click', async () => {
-      const name = searchKeyword.trim();
-      if (!name) return;
-      try {
-        const created = await api.createTag(name);
-        upsertTagInState(created);
-        searchKeyword = '';
-        await toggleTagOnCurrent(created.id);
-        toast(`已建立並套用「${created.name}」`);
-      } catch (err) {
-        toast(err.detail || '建立失敗', true);
+        const item = currentItem();
+        const q = searchKeyword.trim().toLowerCase();
+        const exact = q ? getQuickTags().find((t) => t.name.toLowerCase() === q) : null;
+        if (exact && (item?.tag_ids || []).includes(exact.id)) {
+          toast(`此圖已有「${exact.name}」`);
+          return;
+        }
+        const host = panel.querySelector('#tr-search-results');
+        const firstUnattached = host?.querySelector('.tr-extra-grid [data-tr-toggle]:not(.active)');
+        const createBtn = host?.querySelector('#tr-quick-create');
+        (firstUnattached || createBtn)?.click();
       }
     });
 
@@ -509,7 +549,10 @@ export function createTriageController({
       </div>
     `, null, { clearBackdrop: true });
     const inp = dom.submodalRoot.querySelector('#trm-input');
-    inp?.addEventListener('input', () => { kw = inp.value; renderSheet(); });
+    let mComposing = false;
+    inp?.addEventListener('compositionstart', () => { mComposing = true; });
+    inp?.addEventListener('compositionend', () => { mComposing = false; kw = inp.value; renderSheet(); });
+    inp?.addEventListener('input', (e) => { kw = inp.value; if (!mComposing && !e.isComposing) renderSheet(); });
     renderSheet();
   }
 

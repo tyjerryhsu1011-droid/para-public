@@ -36,6 +36,7 @@ class MediaTrashService:
         unlink_thumb_fn: Callable[[str], None],
         evict_mem_cache: Callable[[str], None],
         clear_pending_views_fn: Callable[[list[str]], None] | None = None,
+        flush_views_fn: Callable[[], int] | None = None,
     ) -> None:
         self.config = config
         self.db = db
@@ -47,10 +48,16 @@ class MediaTrashService:
         self._unlink_thumb_fn = unlink_thumb_fn
         self._evict_mem_cache = evict_mem_cache
         self._clear_pending_views_fn = clear_pending_views_fn
+        self._flush_views_fn = flush_views_fn
 
     def trash_items_detailed(self, media_ids: list[str]) -> tuple[int, list[str]]:
         if not media_ids:
             return 0, []
+        if self._flush_views_fn is not None:
+            try:
+                self._flush_views_fn()
+            except Exception:
+                pass
         self.config.trash_dir.mkdir(parents=True, exist_ok=True)
         retention_days = max(1, int(self.config.get("trash_retention_days", 7)))
         now = time.time()
@@ -74,23 +81,68 @@ class MediaTrashService:
                     continue
 
                 with self.db.session() as conn:
+                    media_row = conn.execute("SELECT * FROM media_items WHERE id = ?", (mid,)).fetchone()
                     tag_rows = conn.execute(
                         """
-                        SELECT t.id, t.name FROM media_tags mt
+                        SELECT mt.tag_id AS id, t.name, mt.source, mt.confidence, mt.evidence, mt.created_at, mt.assigned_at
+                        FROM media_tags mt
                         JOIN tags t ON t.id = mt.tag_id
                         WHERE mt.media_id = ?
                         """,
                         (mid,),
                     ).fetchall()
+                    rej_rows = conn.execute(
+                        "SELECT tag_id, rejected_at FROM media_tag_rejections WHERE media_id = ?",
+                        (mid,),
+                    ).fetchall()
                     orig_tag_ids = [r["id"] for r in tag_rows]
                     orig_label = "、".join(r["name"] for r in tag_rows) if tag_rows else "無標籤"
+                    meta_snapshot = {
+                        "tag_entries": [
+                            {
+                                "tag_id": str(r["id"]),
+                                "source": str(r["source"] or "manual"),
+                                "confidence": r["confidence"],
+                                "evidence": str(r["evidence"] or ""),
+                                "created_at": r["created_at"],
+                                "assigned_at": r["assigned_at"],
+                            }
+                            for r in tag_rows
+                        ],
+                        "rejections": [
+                            {"tag_id": str(r["tag_id"]), "rejected_at": r["rejected_at"]}
+                            for r in rej_rows
+                        ],
+                    }
+                    if media_row is not None:
+                        mkeys = set(media_row.keys())
+                        for col in (
+                            "user_note",
+                            "source_url",
+                            "view_count",
+                            "last_viewed_at",
+                            "manual_reviewed_at",
+                            "ai_scanned_at",
+                            "ai_last_status",
+                            "ai_caption_json",
+                            "ai_caption_at",
+                            "ai_caption_model",
+                            "wd_tags_json",
+                            "wd_scanned_at",
+                            "content_hash",
+                            "width",
+                            "height",
+                            "duration",
+                        ):
+                            if col in mkeys:
+                                meta_snapshot[col] = media_row[col]
 
                     conn.execute(
                         """
                         INSERT INTO trash_items
                             (id, trash_file, original_rel_path, original_category_name, original_tag_ids,
-                             original_filename, kind, ext, size, thumb_file, deleted_at, expires_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             original_meta_json, original_filename, kind, ext, size, thumb_file, deleted_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             trash_id,
@@ -98,6 +150,7 @@ class MediaTrashService:
                             rec["rel_path"],
                             orig_label,
                             json.dumps(orig_tag_ids),
+                            json.dumps(meta_snapshot, ensure_ascii=False),
                             src_path.name,
                             rec["kind"],
                             rec["ext"],
@@ -217,7 +270,7 @@ class MediaTrashService:
             return 0
         media_root = self.config.media_root
         media_root.mkdir(parents=True, exist_ok=True)
-        restored_records: list[tuple[str, list[str]]] = []
+        restored_records: list[tuple[str, list[str], dict[str, Any]]] = []
 
         with self.sync_lock:
             for tid in list(dict.fromkeys(trash_ids)):
@@ -249,23 +302,126 @@ class MediaTrashService:
                 except Exception:
                     orig_tags = []
 
+                meta_snap: dict[str, Any] = {}
+                try:
+                    raw_meta = row["original_meta_json"] if "original_meta_json" in row.keys() else "{}"
+                    parsed_meta = json.loads(raw_meta or "{}")
+                    if isinstance(parsed_meta, dict):
+                        meta_snap = parsed_meta
+                except Exception:
+                    meta_snap = {}
+
                 rel_restored = dest.resolve().relative_to(media_root).as_posix()
-                restored_records.append((rel_restored, [str(x) for x in orig_tags]))
+                restored_records.append((rel_restored, [str(x) for x in orig_tags], meta_snap))
 
                 with self.db.session() as conn:
                     conn.execute("DELETE FROM trash_items WHERE id = ?", (tid,))
 
             if restored_records:
-                self._ingest_fn([rel for rel, _ in restored_records])
-                for rel_path, tag_ids in restored_records:
-                    if not tag_ids:
-                        continue
-                    with self.db.read() as conn:
+                self._ingest_fn([rel for rel, _, _ in restored_records])
+                now = time.time()
+                with self.db.session() as conn:
+                    existing_tag_ids = {str(r[0]) for r in conn.execute("SELECT id FROM tags").fetchall()}
+                    for rel_path, tag_ids, meta_snap in restored_records:
                         mrow = conn.execute(
                             "SELECT id FROM media_items WHERE rel_path = ?", (rel_path,)
                         ).fetchone()
-                    if mrow:
-                        self._set_item_tags_fn(mrow["id"], tag_ids)
+                        if not mrow:
+                            continue
+                        mid = str(mrow["id"])
+
+                        # 還原完整中繼資料（備註、來源網址、觀看次數、審核紀錄、AI/WD 快取）
+                        if meta_snap:
+                            conn.execute(
+                                """
+                                UPDATE media_items
+                                SET user_note = ?,
+                                    source_url = ?,
+                                    view_count = ?,
+                                    last_viewed_at = ?,
+                                    manual_reviewed_at = ?,
+                                    ai_scanned_at = ?,
+                                    ai_last_status = ?,
+                                    ai_caption_json = ?,
+                                    ai_caption_at = ?,
+                                    ai_caption_model = ?,
+                                    wd_tags_json = ?,
+                                    wd_scanned_at = ?,
+                                    content_hash = COALESCE(?, content_hash),
+                                    width = COALESCE(?, width),
+                                    height = COALESCE(?, height),
+                                    duration = COALESCE(?, duration)
+                                WHERE id = ?
+                                """,
+                                (
+                                    str(meta_snap.get("user_note") or ""),
+                                    str(meta_snap.get("source_url") or ""),
+                                    int(meta_snap.get("view_count") or 0),
+                                    meta_snap.get("last_viewed_at"),
+                                    meta_snap.get("manual_reviewed_at"),
+                                    meta_snap.get("ai_scanned_at"),
+                                    meta_snap.get("ai_last_status"),
+                                    meta_snap.get("ai_caption_json"),
+                                    meta_snap.get("ai_caption_at"),
+                                    meta_snap.get("ai_caption_model"),
+                                    meta_snap.get("wd_tags_json"),
+                                    meta_snap.get("wd_scanned_at"),
+                                    meta_snap.get("content_hash"),
+                                    meta_snap.get("width"),
+                                    meta_snap.get("height"),
+                                    meta_snap.get("duration"),
+                                    mid,
+                                ),
+                            )
+
+                        # 還原標籤來源、信心值與證據（舊回收紀錄退回 original_tag_ids）
+                        tag_entries = meta_snap.get("tag_entries") if isinstance(meta_snap.get("tag_entries"), list) else None
+                        if tag_entries is not None:
+                            for e in tag_entries:
+                                tid_val = str(e.get("tag_id") or "")
+                                if tid_val not in existing_tag_ids:
+                                    continue
+                                src_val = str(e.get("source") or "manual")
+                                if src_val not in ("manual", "ai", "auto_format"):
+                                    src_val = "manual"
+                                conn.execute(
+                                    """
+                                    INSERT OR REPLACE INTO media_tags
+                                        (media_id, tag_id, created_at, source, confidence, evidence, assigned_at)
+                                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                                    """,
+                                    (
+                                        mid,
+                                        tid_val,
+                                        e.get("created_at") or now,
+                                        src_val,
+                                        e.get("confidence"),
+                                        str(e.get("evidence") or ""),
+                                        e.get("assigned_at") or now,
+                                    ),
+                                )
+                        elif tag_ids:
+                            for tid_val in tag_ids:
+                                if tid_val not in existing_tag_ids:
+                                    continue
+                                conn.execute(
+                                    """
+                                    INSERT OR IGNORE INTO media_tags
+                                        (media_id, tag_id, created_at, source, assigned_at)
+                                    VALUES (?, ?, ?, 'manual', ?)
+                                    """,
+                                    (mid, tid_val, now, now),
+                                )
+
+                        # 還原否決名單
+                        rejections = meta_snap.get("rejections") if isinstance(meta_snap.get("rejections"), list) else []
+                        for rej in rejections:
+                            rtid = str(rej.get("tag_id") or "")
+                            if rtid in existing_tag_ids:
+                                conn.execute(
+                                    "INSERT OR REPLACE INTO media_tag_rejections (media_id, tag_id, rejected_at) VALUES (?, ?, ?)",
+                                    (mid, rtid, rej.get("rejected_at") or now),
+                                )
 
         return len(restored_records)
 

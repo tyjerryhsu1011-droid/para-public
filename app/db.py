@@ -201,6 +201,7 @@ CREATE TABLE IF NOT EXISTS trash_items (
     original_rel_path TEXT NOT NULL,
     original_category_name TEXT NOT NULL DEFAULT '',
     original_tag_ids TEXT NOT NULL DEFAULT '[]',
+    original_meta_json TEXT NOT NULL DEFAULT '{}',
     original_filename TEXT NOT NULL,
     kind TEXT NOT NULL,
     ext TEXT NOT NULL,
@@ -351,7 +352,10 @@ class Database:
             self._ensure_columns(
                 conn,
                 "trash_items",
-                [("original_tag_ids", "TEXT NOT NULL DEFAULT '[]'")],
+                [
+                    ("original_tag_ids", "TEXT NOT NULL DEFAULT '[]'"),
+                    ("original_meta_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ],
             )
             self._ensure_columns(
                 conn,

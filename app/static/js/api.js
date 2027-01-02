@@ -248,6 +248,8 @@ export const api = {
     apiFetch(`/api/media/${encodeURIComponent(media_id)}/tags`, { method: 'PATCH', json: patch }),
   batchUpdateMediaTags: (payload) =>
     apiFetch('/api/media/tags/batch', { method: 'POST', json: payload }),
+  batchRestoreMediaTags: (items) =>
+    apiFetch('/api/media/tags/batch-restore', { method: 'POST', json: { items } }),
   uploadMedia: (files, tag_ids = []) => {
     const fd = new FormData();
     for (const f of files) fd.append('files', f);

@@ -133,9 +133,18 @@ export function mountTagChipPicker({
     });
   }
 
-  inputEl.addEventListener('input', () => {
+  let isComposing = false;
+  inputEl.addEventListener('compositionstart', () => { isComposing = true; });
+  inputEl.addEventListener('compositionend', () => {
+    isComposing = false;
     keyword = inputEl.value;
     clearBtn.classList.toggle('hidden', !keyword);
+    render();
+  });
+  inputEl.addEventListener('input', (e) => {
+    keyword = inputEl.value;
+    clearBtn.classList.toggle('hidden', !keyword);
+    if (isComposing || e.isComposing) return;
     render();
   });
 
