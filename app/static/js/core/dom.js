@@ -29,6 +29,7 @@ export const dom = {
   shield: document.getElementById('privacy-shield'),
   authRoot: document.getElementById('auth-root'),
   appRoot: document.getElementById('app-root'),
+  sideRail: document.getElementById('side-rail'),
   topbar: document.getElementById('topbar'),
   content: document.getElementById('content'),
   clipBar: document.getElementById('clip-bar'),

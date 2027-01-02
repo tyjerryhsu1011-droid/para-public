@@ -40,7 +40,7 @@ function renderWdCard(wd) {
   return `
     <div class="aicen-wd-box ${wd.running ? 'is-running' : ''}">
       <div class="aicen-wd-top">
-        <span class="aicen-wd-count">已萃取 ${scanned} / ${total} 張${engLabel ? ` · ${escapeHtml(engLabel)}` : ''}</span>
+        <span class="aicen-wd-count">已分析特徵 ${scanned} / ${total} 張${engLabel ? ` · ${escapeHtml(engLabel)}` : ''}</span>
         ${wd.running
           ? `<span class="ai-pulse-dot" aria-hidden="true"></span><button type="button" class="btn btn-danger-mini" id="aicen-wd-cancel">停止</button>`
           : `<span class="aicen-wd-pct">${pct}%</span>`
@@ -62,7 +62,7 @@ function updateWdBoxInCenter() {
     e.currentTarget.disabled = true;
     try {
       await api.cancelWdExtract();
-      toast('已停止萃取');
+      toast('已停止分析特徵');
       await refreshWdStatus();
     } catch (err) {
       toast(err?.detail || '停止失敗', true);
@@ -164,7 +164,7 @@ export async function openAiCenterSheet({
 
     <section class="section-block aicen-sec">
       <div class="section-head">
-        <h3 class="section-title">WD / Camie 純碼分類引擎</h3>
+        <h3 class="section-title">WD / Camie 依規則分類引擎</h3>
         ${!wdReady ? `<span class="form-hint">待放置模型</span>` : ''}
       </div>
       ${wdEngines.length >= 2 ? `
@@ -179,7 +179,7 @@ export async function openAiCenterSheet({
       ` : ''}
       <div id="aicen-wd-live">${renderWdCard(wdStatus)}</div>
       <div class="aicen-grid">
-        <button type="button" class="btn btn-primary btn-sm" id="aicen-wd-extract" ${(!wdReady || wdStatus?.running) ? 'disabled' : ''}>${icon('layers', 'is-sm')}<span>萃取未掃圖</span></button>
+        <button type="button" class="btn btn-primary btn-sm" id="aicen-wd-extract" ${(!wdReady || wdStatus?.running) ? 'disabled' : ''}>${icon('layers', 'is-sm')}<span>分析未掃圖特徵</span></button>
         <button type="button" class="btn btn-secondary btn-sm" id="aicen-wd-analyze" ${!wdReady ? 'disabled' : ''}>${icon('flame', 'is-sm')}<span>分析全庫</span></button>
         <button type="button" class="btn btn-secondary btn-sm aicen-span2" id="aicen-logic-rules">${icon('logicGate', 'is-sm')}<span>規則與邏輯門</span></button>
         ${state.aiPendingReviewCount > 0 ? `
@@ -190,7 +190,7 @@ export async function openAiCenterSheet({
 
     <section class="section-block aicen-sec">
       <div class="section-head">
-        <h3 class="section-title">AI 對話與互動引擎</h3>
+        <h3 class="section-title">AI 創作與互動引擎</h3>
         ${onOpenAiChat ? `<button type="button" class="btn btn-primary btn-sm" id="aicen-open-chat">${icon('flask', 'is-sm')}<span>開啟 AI</span></button>` : ''}
       </div>
       ${!ollamaReady ? `<div class="form-hint st-hint-mb10">尚未偵測到 Ollama 或已安裝模型；可先使用純圖庫模式，或參考 <code>docs/MODELS.md</code> 選擇符合顯卡 VRAM 的模型。</div>` : ''}
@@ -212,7 +212,7 @@ export async function openAiCenterSheet({
       const targetDir = btn.dataset.aicenWdEngine || '';
       if (!targetDir || btn.classList.contains('active')) return;
       if (_latestWdStatus?.running) {
-        toast('萃取中無法切換底模，請先停止', true);
+        toast('分析特徵中無法切換底模，請先停止', true);
         return;
       }
       btn.disabled = true;
@@ -236,7 +236,7 @@ export async function openAiCenterSheet({
     btn.disabled = true;
     try {
       await api.startWdExtract({ force: false, auto_apply_rules: false });
-      toast('已開始萃取');
+      toast('已開始分析特徵');
       await refreshWdStatus();
     } catch (err) {
       toast(err?.detail || '啟動失敗', true);
@@ -250,7 +250,7 @@ export async function openAiCenterSheet({
     try {
       const res = await api.analyzeWdMedia({ only_untagged: false });
       if (res?.mode === 'async') {
-        toast(`背景萃取 ${res.unscanned || 0} 張未掃圖並套用規則…`);
+        toast(`背景分析 ${res.unscanned || 0} 張未掃圖特徵並套用規則…`);
         await refreshWdStatus();
       } else {
         const added = Number(res?.result?.added_links || 0);

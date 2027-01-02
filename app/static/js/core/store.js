@@ -79,7 +79,7 @@ export const events = {
 export function getUntaggedFallback() {
   return state.untagged || {
     id: UNTAGGED_ID,
-    name: '無標籤',
+    name: '未加標籤',
     count: 0,
     image_count: 0,
     video_count: 0,
@@ -131,11 +131,11 @@ export function getDefaultAddTagIds() {
 
 export function getGalleryTitle() {
   if (state.activeCollectionName) return state.activeCollectionName;
-  if (state.query.untagged) return '無標籤';
+  if (state.query.untagged) return '未加標籤';
   const wdList = Array.isArray(state.query.wdTags) ? state.query.wdTags : [];
   if (state.query.tagIds.length === 0 && wdList.length === 0) {
     if (state.query.aiFilter === 'ai_pending') return 'AI 待審核';
-    if (state.query.aiFilter === 'unreviewed') return '尚未整理';
+    if (state.query.aiFilter === 'unreviewed') return '未審核';
     return '全部圖影';
   }
   const tagNames = state.query.tagIds.map((id) => findTagById(id)?.name).filter(Boolean);

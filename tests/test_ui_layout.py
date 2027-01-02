@@ -540,25 +540,22 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js(f"document.documentElement.style.fontSize = '{int(round(15 * font_scale))}px';")
             time.sleep(0.25)
 
-            # 1. 首頁（驗證集合與標籤共用格位、左手側選單按鈕、AI/新增換位、獨立 AI 中心入口）
-            rep_home = _audit_screen(cdp, f"{vp_name}:home", require_selector="#all-media-btn")
+            is_desktop = vw >= 960
+            # 1. 首頁（驗證雙端外殼：電腦窄版純圖示右側 Rail＋無底部下巴；手機固定 5 顆純圖示底列＋右上上鎖＋>=40px 觸控區）
+            rep_home = _audit_screen(cdp, f"{vp_name}:home", require_selector=".category-grid .cat-card")
             home_checks = cdp.eval_js(
                 """
                 const bad = [];
-                if (!document.querySelector('#bb-ai-chat-btn')) bad.push('missing_home_bottom_ai_btn');
-                if (!document.querySelector('#tb-add-btn')) bad.push('missing_home_top_add_btn');
-                if (!document.querySelector('#tb-ai-center-btn')) bad.push('missing_home_ai_center_btn');
+                const isDesk = window.innerWidth >= 960;
                 if (document.querySelector('#home-collections-row')) bad.push('old_collections_row_should_be_removed');
                 if (document.querySelector('.dock-primary-btn')) bad.push('dock_primary_pill_should_be_removed');
-                for (const b of document.querySelectorAll('#bottom-bar .dock-btn')) {
-                  if ((b.innerText || '').trim().length > 0) bad.push(`dock_btn_should_be_icon_only id=${b.id} txt=${b.innerText.trim()}`);
-                }
                 const colCard = document.querySelector('.category-grid .cat-card.is-collection');
                 const tagCard = document.querySelector('.category-grid .cat-card[data-tag-id]');
                 if (!colCard) bad.push('missing_collection_grid_card');
                 if (tagCard) {
                   const rad = parseFloat(getComputedStyle(tagCard).borderTopLeftRadius || '0');
                   if (rad > 6) bad.push(`cat_card_radius_too_large rad=${rad}`);
+                  if (tagCard.getAttribute('tabindex') !== '0') bad.push('cat_card_not_keyboard_focusable');
                 }
                 if (colCard && tagCard) {
                   const cr = colCard.getBoundingClientRect();
@@ -577,29 +574,41 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                     if ((mr.left - cr.left) > cr.width * 0.45) {
                       bad.push(`cat_menu_not_left offset=${Math.round(mr.left - cr.left)} cardW=${Math.round(cr.width)}`);
                     }
+                    if (!isDesk && (mr.width < 39 || mr.height < 39)) {
+                      bad.push(`mobile_cat_menu_too_small w=${Math.round(mr.width)} h=${Math.round(mr.height)}`);
+                    }
                   }
                 }
-                if (window.innerWidth >= 960) {
+                if (isDesk) {
+                  const rail = document.querySelector('#side-rail');
+                  const rr = rail?.getBoundingClientRect();
+                  if (!rr || rr.width < 60 || rr.width > 80 || rr.height < window.innerHeight - 2) {
+                    bad.push(`desktop_side_rail_invalid rect=${rr ? `${Math.round(rr.width)}x${Math.round(rr.height)}` : 'null'}`);
+                  }
+                  if (rr && Math.abs(rr.right - document.documentElement.clientWidth) > 3) {
+                    bad.push(`desktop_side_rail_not_right right=${Math.round(rr.right)} cw=${document.documentElement.clientWidth}`);
+                  }
+                  for (const id of ['#rail-home', '#rail-all', '#rail-untagged', '#rail-ai-pending', '#rail-search', '#rail-studio', '#rail-ai-chat', '#rail-downloads', '#rail-settings', '#rail-add', '#rail-lock']) {
+                    if (!document.querySelector(id)) bad.push(`missing_rail_btn_${id}`);
+                  }
                   const bar = document.querySelector('#bottom-bar');
-                  const br = bar?.getBoundingClientRect();
-                  if (!br || br.bottom < window.innerHeight - 2 || br.height > 80) {
-                    bad.push(`desktop_bottom_bar_invalid rect=${br ? `${Math.round(br.top)},${Math.round(br.width)},${Math.round(br.height)}` : 'null'}`);
+                  if (bar && getComputedStyle(bar).display !== 'none') {
+                    bad.push('desktop_bottom_bar_should_be_hidden_outside_select');
                   }
-                  const unt = document.querySelector('#untagged-card')?.getBoundingClientRect();
-                  const aiB = document.querySelector('#home-ai-review-banner')?.getBoundingClientRect();
-                  const allB = document.querySelector('#all-media-btn')?.getBoundingClientRect();
-                  if (unt && aiB && Math.abs(unt.top - aiB.top) > 4) {
-                    bad.push(`desktop_summary_not_inline untTop=${Math.round(unt.top)} aiTop=${Math.round(aiB.top)}`);
+                } else {
+                  const rail = document.querySelector('#side-rail');
+                  if (rail && getComputedStyle(rail).display !== 'none') {
+                    bad.push('mobile_side_rail_should_be_hidden');
                   }
-                  if (unt && allB && Math.abs(unt.top - allB.top) > 4) {
-                    bad.push(`desktop_all_not_inline untTop=${Math.round(unt.top)} allTop=${Math.round(allB.top)}`);
+                  const dockBtns = [...document.querySelectorAll('#bottom-bar .dock-btn')];
+                  if (dockBtns.length !== 5) bad.push(`mobile_dock_expected_5 got=${dockBtns.length}`);
+                  for (const b of dockBtns) {
+                    if ((b.innerText || '').trim().length > 0) bad.push(`dock_btn_should_be_icon_only id=${b.id} txt=${b.innerText.trim()}`);
+                    const br = b.getBoundingClientRect();
+                    if (br.height < 40) bad.push(`mobile_dock_btn_too_short id=${b.id} h=${Math.round(br.height)}`);
                   }
-                  if (allB && Math.abs(allB.right - document.documentElement.clientWidth) > 3) {
-                    bad.push(`desktop_summary_right_gap allRight=${Math.round(allB.right)} vw=${document.documentElement.clientWidth}`);
-                  }
-                  if (allB && allB.width < 220) {
-                    bad.push(`desktop_all_too_narrow allW=${Math.round(allB.width)}`);
-                  }
+                  if (!document.querySelector('#tb-lock-btn')) bad.push('missing_mobile_topbar_lock_btn');
+                  if (!document.querySelector('#tb-ai-chat-btn')) bad.push('missing_mobile_topbar_ai_btn');
                 }
                 return bad;
                 """
@@ -678,9 +687,22 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('#ce-close-btn')?.click();")
             time.sleep(0.2)
 
-            # 1c. 新增內容「標籤與集合」同區附加功能驗證
-            cdp.eval_js("document.querySelector('#tb-add-btn')?.click();")
+            # 1c. 新增內容「標籤與集合」同區附加功能與記憶體草稿保留驗證
+            cdp.eval_js(f"document.querySelector('{'#rail-add' if is_desktop else '#bb-add'}')?.click();")
             time.sleep(0.3)
+            cdp.eval_js(
+                """
+                const inp = document.querySelector('#dl-url-input');
+                if (inp) { inp.value = 'https://example.com/draft-keep'; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+                document.querySelector('[data-close-modal]')?.click();
+                """
+            )
+            time.sleep(0.2)
+            cdp.eval_js(f"document.querySelector('{'#rail-add' if is_desktop else '#bb-add'}')?.click();")
+            time.sleep(0.25)
+            kept_url = cdp.eval_js("return document.querySelector('#dl-url-input')?.value || '';")
+            if kept_url != "https://example.com/draft-keep":
+                reports.append({"screen": f"{vp_name}:add_draft_keep", "vw": vw, "vh": vh, "btnCount": 0, "issues": [f"draft_lost got={kept_url!r}"]})
             cdp.eval_js("document.querySelector('[data-add-tab=\"tag\"]')?.click();")
             time.sleep(0.2)
             reports.append(
@@ -694,8 +716,13 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
-            # 2. 標籤管理中心 - 清單頁（第 9 項已將首頁「標籤」移至底部 Dock）
-            cdp.eval_js("document.querySelector('#bb-tag-studio-btn')?.click();")
+            # 2. 標籤管理中心 - 清單頁（電腦版由右側 Rail 開啟，手機版由「更多」抽屜開啟）
+            if is_desktop:
+                cdp.eval_js("document.querySelector('#rail-studio')?.click();")
+            else:
+                cdp.eval_js("document.querySelector('#bb-more')?.click();")
+                time.sleep(0.25)
+                cdp.eval_js("document.querySelector('#mm-studio')?.click();")
             time.sleep(0.55)
             rep_ts = _audit_screen(
                 cdp,
@@ -798,33 +825,34 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
-            # 4b. 進入「無標籤」規整長方格與底部「分析」按鈕
-            cdp.eval_js("document.querySelector('#untagged-card')?.click();")
+            # 4b. 進入「未加標籤」規整長方格與頂列「分析特徵」按鈕
+            cdp.eval_js(f"document.querySelector('{'#rail-untagged' if is_desktop else '#untagged-card'}')?.click();")
             time.sleep(0.55)
             rep_un = _audit_screen(cdp, f"{vp_name}:untagged_grid", require_selector=".untagged-grid .media-tile")
             un_check = cdp.eval_js(
                 """
                 const bad = [];
-                if (!document.querySelector('#bb-analyze-untagged-btn')) bad.push('missing_untagged_analyze_btn');
+                if (!document.querySelector('#tb-analyze-untagged-btn')) bad.push('missing_untagged_analyze_btn');
                 if (document.querySelector('.dock-strip')) bad.push('dock_strip_should_be_removed');
                 return bad;
                 """
             )
             rep_un["issues"].extend(un_check or [])
             reports.append(rep_un)
-            cdp.eval_js("document.querySelector('#bb-back')?.click();")
+            cdp.eval_js("document.querySelector('#tb-back')?.click();")
             time.sleep(0.35)
 
-            # 5. 進入「全部圖影」瀑布流（驗證僅單顆多選取代新增、無 dock-strip、篩選抽屜整合排序類型）
-            cdp.eval_js("document.querySelector('#all-media-btn')?.click();")
+            # 5. 進入「全部圖影」瀑布流（驗證雙端純圖瀑布流＋無雜亂篩選條＋頂列多選按鈕）
+            cdp.eval_js(f"document.querySelector('{'#rail-all' if is_desktop else '#bb-all'}')?.click();")
             time.sleep(0.65)
             rep_all = _audit_screen(cdp, f"{vp_name}:gallery_all", require_selector=".media-tile")
             all_check = cdp.eval_js(
                 """
                 const bad = [];
                 if (document.querySelector('.dock-strip')) bad.push('dock_strip_should_be_removed');
-                const selBtns = document.querySelectorAll('#bb-dock-select, #bb-select-btn');
-                if (selBtns.length !== 1) bad.push(`expected_single_select_btn got=${selBtns.length}`);
+                if (!document.querySelector('#tb-select-btn')) bad.push('missing_tb_select_btn');
+                const firstTile = document.querySelector('.media-tile');
+                if (firstTile && firstTile.getAttribute('tabindex') !== '0') bad.push('media_tile_not_keyboard_focusable');
                 return bad;
                 """
             )
@@ -833,14 +861,14 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             if save_screenshots_dir and vp_name in ("pixel_std_393", "desktop_1280"):
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_gallery.png")
 
-            # 5b. 開啟「篩選」抽屜（整合排序／熱度／類型／狀態與存為集合，並驗證單一視窗頂滿且逐字搜尋不跳動）
-            cdp.eval_js("document.querySelector('#bb-filter')?.click();")
+            # 5b. 開啟「篩選」抽屜（電腦版驗證右側 420px 抽屜，雙端驗證排序預設最新加入且逐字輸入不跳動）
+            cdp.eval_js(f"document.querySelector('{'#rail-search' if is_desktop else '#bb-filter'}')?.click();")
             time.sleep(0.35)
             rep_filter = _audit_screen(
                 cdp,
                 f"{vp_name}:gallery_filter_sheet",
                 root_selector=".sheet",
-                require_selector="[data-ts-sort=\"hot\"]",
+                require_selector="[data-ts-sort=\"newest\"]",
             )
             filter_stable = cdp.eval_js(
                 """
@@ -852,6 +880,11 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                 const ir0 = inp.getBoundingClientRect();
                 if (sr0.top > 2 || sr0.height < window.innerHeight - 2) {
                   bad.push(`filter_sheet_not_full_height top=${Math.round(sr0.top)} h=${Math.round(sr0.height)} vh=${window.innerHeight}`);
+                }
+                if (window.innerWidth >= 960) {
+                  if (sr0.width > 430 || Math.abs(sr0.right - window.innerWidth) > 3) {
+                    bad.push(`desktop_filter_not_right_drawer w=${Math.round(sr0.width)} right=${Math.round(sr0.right)} vw=${window.innerWidth}`);
+                  }
                 }
                 for (const kw of ['超長', '不存在的關鍵字xyz', '']) {
                   inp.value = kw;
@@ -873,7 +906,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             time.sleep(0.2)
 
             # 6. 多選模式（全部頁批量勾選上標籤）
-            cdp.eval_js("(document.querySelector('#bb-dock-select') || document.querySelector('#bb-select-btn'))?.click();")
+            cdp.eval_js("document.querySelector('#tb-select-btn')?.click();")
             time.sleep(0.35)
             cdp.eval_js("document.querySelector('.media-tile')?.click();")
             time.sleep(0.25)
@@ -937,6 +970,9 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
                     }
                   }
                 }
+                if (!document.querySelector('#vw-close-btn')) {
+                  bad.push('missing_vw_close_btn');
+                }
                 const srcBtn = document.querySelector('#vw-source-btn');
                 const counter = document.querySelector('.viewer-counter');
                 if (!srcBtn) {
@@ -959,57 +995,81 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             if save_screenshots_dir and vp_name in ("pixel_compact_360", "pixel_std_393", "desktop_1280"):
                 cdp.screenshot(save_screenshots_dir / f"{vp_name}_viewer.png")
 
-            # 7b. 看圖「標籤」展開視窗（驗證外層零黑幕零霧化、40% 透明底不霧化原圖＋清楚實線描邊）
+            # 7b. 看圖「標籤」：電腦版從右側滑出 320px 抽屜不遮原圖；手機版開啟 40% 透明底部抽屜
             cdp.eval_js("document.querySelector('#vw-tags-btn')?.click();")
             time.sleep(0.35)
-            rep_itags = _audit_screen(
-                cdp,
-                f"{vp_name}:viewer_item_tags",
-                root_selector=".sheet.is-translucent-tags",
-                require_selector=".sheet.is-translucent-tags .tag-chip",
-            )
-            itags_check = cdp.eval_js(
-                r"""
-                const bad = [];
-                const overlay = document.querySelector('#submodal-root');
-                const sh = document.querySelector('.sheet.is-translucent-tags');
-                if (!overlay || !sh) {
-                  bad.push('missing_translucent_tags_sheet');
-                } else {
-                  const ost = getComputedStyle(overlay);
-                  if (ost.backgroundColor !== 'rgba(0, 0, 0, 0)' && ost.backgroundColor !== 'transparent') {
-                    bad.push(`submodal_backdrop_not_clear bg=${ost.backgroundColor}`);
-                  }
-                  if (ost.backdropFilter && ost.backdropFilter !== 'none') {
-                    bad.push(`submodal_backdrop_still_blurred bf=${ost.backdropFilter}`);
-                  }
-                  const sst = getComputedStyle(sh);
-                  if (!(sst.backgroundColor || '').includes('0.4')) {
-                    bad.push(`item_tags_not_40pct_opacity bg=${sst.backgroundColor}`);
-                  }
-                  if (sst.backdropFilter && sst.backdropFilter !== 'none') {
-                    bad.push(`item_tags_sheet_still_blurred bf=${sst.backdropFilter}`);
-                  }
-                  const chip = sh.querySelector('.tag-chip:not(.active)') || sh.querySelector('.tag-chip');
-                  if (chip) {
-                    const cst = getComputedStyle(chip);
-                    if (cst.borderTopStyle !== 'solid' || parseFloat(cst.borderTopWidth) < 1) {
-                      bad.push(`item_tag_chip_not_crisp_solid style=${cst.borderTopStyle} w=${cst.borderTopWidth}`);
+            if is_desktop:
+                rep_itags = _audit_screen(
+                    cdp,
+                    f"{vp_name}:viewer_item_tags_drawer",
+                    root_selector="#vw-drawer",
+                    require_selector="#vd-note-input",
+                )
+                drawer_chk = cdp.eval_js(
+                    """
+                    const bad = [];
+                    const dr = document.querySelector('#vw-drawer')?.getBoundingClientRect();
+                    const st = document.querySelector('#vw-stage')?.getBoundingClientRect();
+                    if (!dr || dr.width < 280) bad.push('desktop_viewer_drawer_not_visible');
+                    if (dr && st && st.right > dr.left + 2) bad.push(`viewer_drawer_overlap_stage stageRight=${Math.round(st.right)} drawerLeft=${Math.round(dr.left)}`);
+                    return bad;
+                    """
+                )
+                rep_itags["issues"].extend(drawer_chk or [])
+                reports.append(rep_itags)
+                if save_screenshots_dir and vp_name == "desktop_1440":
+                    cdp.screenshot(save_screenshots_dir / "desktop_1440_viewer_drawer.png")
+                cdp.eval_js("document.querySelector('#vw-drawer-close')?.click();")
+                time.sleep(0.2)
+            else:
+                rep_itags = _audit_screen(
+                    cdp,
+                    f"{vp_name}:viewer_item_tags",
+                    root_selector=".sheet.is-translucent-tags",
+                    require_selector=".sheet.is-translucent-tags .tag-chip",
+                )
+                itags_check = cdp.eval_js(
+                    r"""
+                    const bad = [];
+                    const overlay = document.querySelector('#submodal-root');
+                    const sh = document.querySelector('.sheet.is-translucent-tags');
+                    if (!overlay || !sh) {
+                      bad.push('missing_translucent_tags_sheet');
+                    } else {
+                      const ost = getComputedStyle(overlay);
+                      if (ost.backgroundColor !== 'rgba(0, 0, 0, 0)' && ost.backgroundColor !== 'transparent') {
+                        bad.push(`submodal_backdrop_not_clear bg=${ost.backgroundColor}`);
+                      }
+                      if (ost.backdropFilter && ost.backdropFilter !== 'none') {
+                        bad.push(`submodal_backdrop_still_blurred bf=${ost.backdropFilter}`);
+                      }
+                      const sst = getComputedStyle(sh);
+                      if (!(sst.backgroundColor || '').includes('0.4')) {
+                        bad.push(`item_tags_not_40pct_opacity bg=${sst.backgroundColor}`);
+                      }
+                      if (sst.backdropFilter && sst.backdropFilter !== 'none') {
+                        bad.push(`item_tags_sheet_still_blurred bf=${sst.backdropFilter}`);
+                      }
+                      const chip = sh.querySelector('.tag-chip:not(.active)') || sh.querySelector('.tag-chip');
+                      if (chip) {
+                        const cst = getComputedStyle(chip);
+                        if (cst.borderTopStyle !== 'solid' || parseFloat(cst.borderTopWidth) < 1) {
+                          bad.push(`item_tag_chip_not_crisp_solid style=${cst.borderTopStyle} w=${cst.borderTopWidth}`);
+                        }
+                        const m = (cst.borderTopColor || '').match(/rgba?\([^,]+,[^,]+,[^,]+(?:,\s*([0-9.]+))?\)/);
+                        const alpha = m && m[1] !== undefined ? parseFloat(m[1]) : 1;
+                        if (alpha < 0.7) {
+                          bad.push(`item_tag_chip_border_too_faint color=${cst.borderTopColor}`);
+                        }
+                      }
                     }
-                    const m = (cst.borderTopColor || '').match(/rgba?\([^,]+,[^,]+,[^,]+(?:,\s*([0-9.]+))?\)/);
-                    const alpha = m && m[1] !== undefined ? parseFloat(m[1]) : 1;
-                    if (alpha < 0.7) {
-                      bad.push(`item_tag_chip_border_too_faint color=${cst.borderTopColor}`);
-                    }
-                  }
-                }
-                return bad;
-                """
-            )
-            rep_itags["issues"].extend(itags_check or [])
-            reports.append(rep_itags)
-            cdp.eval_js("document.querySelector('[data-close-submodal]')?.click();")
-            time.sleep(0.2)
+                    return bad;
+                    """
+                )
+                rep_itags["issues"].extend(itags_check or [])
+                reports.append(rep_itags)
+                cdp.eval_js("document.querySelector('[data-close-submodal]')?.click();")
+                time.sleep(0.2)
 
             # 8. 檢視器圖片下方「整理」鍵（整合快速標籤編輯與看點備註）與「AI 對話」直跳帶圖
             cdp.eval_js("document.querySelector('#vw-triage-btn')?.click();")
@@ -1039,7 +1099,7 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("window.__paraHandleBack?.();")
             time.sleep(0.2)
             if cdp.eval_js("return !document.querySelector('#tb-triage-btn');"):
-                cdp.eval_js("document.querySelector('#all-media-btn')?.click();")
+                cdp.eval_js(f"document.querySelector('{'#rail-all' if is_desktop else '#bb-all'}')?.click();")
                 time.sleep(0.45)
 
             # 9. 極速整理台 (Triage)
@@ -1058,10 +1118,10 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('#tr-exit-btn')?.click();")
             time.sleep(0.25)
 
-            # 10. 回到首頁並開啟底部「AI」創作視窗、大版面模型微調視窗、完整圖庫挑圖器
-            cdp.eval_js("document.querySelector('#bb-back')?.click();")
+            # 10. 回到首頁並開啟 AI 創作視窗、大版面模型微調視窗、完整圖庫挑圖器
+            cdp.eval_js("document.querySelector('#tb-back')?.click();")
             time.sleep(0.35)
-            cdp.eval_js("document.querySelector('#bb-ai-chat-btn')?.click();")
+            cdp.eval_js(f"document.querySelector('{'#rail-ai-chat' if is_desktop else '#tb-ai-chat-btn'}')?.click();")
             time.sleep(0.4)
             rep_aic = _audit_screen(
                 cdp,
@@ -1117,8 +1177,8 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
             time.sleep(0.2)
 
-            # 10b. 開啟「下載紀錄」抽屜（第 9 項已移至頂部）並展開完整連結
-            cdp.eval_js("document.querySelector('#tb-downloads-btn')?.click();")
+            # 10b. 開啟「下載紀錄」抽屜並展開完整連結
+            cdp.eval_js(f"document.querySelector('{'#rail-downloads' if is_desktop else '#tb-downloads-btn'}')?.click();")
             time.sleep(0.45)
             cdp.eval_js("document.querySelector('[data-toggle-url]')?.click();")
             time.sleep(0.2)
@@ -1134,7 +1194,12 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             time.sleep(0.2)
 
             # 11. 開啟純淨版「設定」抽屜（驗證 AI 控制台已抽離，僅留系統與安全設定）
-            cdp.eval_js("document.querySelector('#bb-settings')?.click();")
+            if is_desktop:
+                cdp.eval_js("document.querySelector('#rail-settings')?.click();")
+            else:
+                cdp.eval_js("document.querySelector('#bb-more')?.click();")
+                time.sleep(0.25)
+                cdp.eval_js("document.querySelector('#mm-settings')?.click();")
             time.sleep(0.45)
             rep_st = _audit_screen(
                 cdp,
@@ -1151,7 +1216,12 @@ def run_ui_audit(*, save_screenshots_dir: Path | None = None) -> list[dict[str, 
             time.sleep(0.2)
 
             # 12. 開啟獨立「AI 中心」抽屜＋精簡後「提示詞與互動引擎」子彈窗
-            cdp.eval_js("document.querySelector('#tb-ai-center-btn')?.click();")
+            if is_desktop:
+                cdp.eval_js("document.querySelector('#tb-ai-center-btn')?.click();")
+            else:
+                cdp.eval_js("document.querySelector('#bb-more')?.click();")
+                time.sleep(0.25)
+                cdp.eval_js("document.querySelector('#mm-ai-center')?.click();")
             time.sleep(0.45)
             rep_aicen = _audit_screen(
                 cdp,
@@ -1341,13 +1411,13 @@ def test_whiteboard_cold_start_ui_zero_errors():
             assert res["overflow"] <= 2, f"冷啟動首頁水平溢位 ({vw}x{vh}): {res['overflow']}px"
             js_errors.extend([f"{vw}x{vh}: {e}" for e in res["errors"]])
 
-            # 開啟設定抽屜並展開本機路徑設定
-            cdp.eval_js(
-                """
-                const btn = document.querySelector('#btn-settings, [data-action="open-settings"], button[aria-label="設定"]');
-                if (btn) btn.click();
-                """
-            )
+            # 開啟設定抽屜並展開本機路徑設定（雙端新外殼）
+            if vw >= 960:
+                cdp.eval_js("document.querySelector('#rail-settings')?.click();")
+            else:
+                cdp.eval_js("document.querySelector('#bb-more')?.click();")
+                time.sleep(0.25)
+                cdp.eval_js("document.querySelector('#mm-settings')?.click();")
             time.sleep(0.6)
             cdp.eval_js(
                 """
@@ -1606,8 +1676,8 @@ def test_ai_exit_guard_and_session_persistence():
         )
         time.sleep(0.9)
 
-        # ── A. 主頁底部中央「AI」創作視窗＋大版面微調視窗＋草稿保留＋黑幕防誤觸＋純閃爍退出背景續跑＋淨空 ──
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn').click();")
+        # ── A. 主頁頂部「AI 創作」視窗＋大版面微調視窗＋草稿保留＋黑幕防誤觸＋純閃爍退出背景續跑＋淨空 ──
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn').click();")
         time.sleep(0.4)
 
         # 手機端視窗須貼頂滿版展開、無看圖解析分頁、空白處零廢話、直接選詞條注入
@@ -1744,11 +1814,11 @@ def test_ai_exit_guard_and_session_persistence():
         cdp.eval_js("document.querySelector('[data-close-modal]').click();")
         time.sleep(0.25)
 
-        # 退出後底部 AI 鈕應出現保留小點
-        assert cdp.eval_js("return Boolean(document.querySelector('#bb-ai-chat-btn .ai-btn-dot'));") is True
+        # 退出後頂部 AI 鈕應出現保留小點
+        assert cdp.eval_js("return Boolean(document.querySelector('#tb-ai-chat-btn .ai-btn-dot'));") is True
 
         # 重進同一個窗口，草稿與已選詞條須完整保留
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn').click();")
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn').click();")
         time.sleep(0.35)
         assert cdp.eval_js("return document.querySelector('#aic-input')?.value || '';") == "測試草稿保留內容"
         assert cdp.eval_js("return document.querySelectorAll('.aic-sel-chip').length;") == 1
@@ -1768,15 +1838,15 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.2)
         assert cdp.eval_js("return Boolean(document.querySelector('.ai-chat-sheet'));") is True, "生成中點外部黑幕不應關閉視窗"
 
-        # 點右上角 X 主動退出 -> 視窗關閉但背景續跑（底部 AI 鈕點脈動）
+        # 點右上角 X 主動退出 -> 視窗關閉但背景續跑（AI 鈕點脈動）
         cdp.eval_js("document.querySelector('[data-close-modal]').click();")
         time.sleep(0.25)
         assert cdp.eval_js("return !document.querySelector('.ai-chat-sheet');") is True
-        assert cdp.eval_js("return Boolean(document.querySelector('#bb-ai-chat-btn .ai-btn-dot.is-streaming'));") is True
+        assert cdp.eval_js("return Boolean(document.querySelector('#tb-ai-chat-btn .ai-btn-dot.is-streaming'));") is True
 
         # 等待背景串流跑完，重進同窗口確認完整回覆（含注入詞條數）都在，且不含去味精修鈕
         time.sleep(2.4)
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn').click();")
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn').click();")
         time.sleep(0.35)
         chat_text = cdp.eval_js("return document.querySelector('#aic-messages')?.innerText || '';")
         assert "測試草稿保留內容" in chat_text
@@ -1786,12 +1856,12 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.2)
 
         # ── B. 「看圖文字擴寫」退出保護 + 同圖保留 + 換圖隔離＋背景橫幅 ──
-        cdp.eval_js("document.querySelector('#all-media-btn').click();")
+        cdp.eval_js("document.querySelector('#all-media-btn')?.click() || document.querySelector('#bb-all')?.click();")
         time.sleep(0.6)
         cdp.eval_js("document.querySelector('.media-tile').click();")
         time.sleep(0.45)
 
-        # ── B. 檢視器點「AI 對話」直接關閉燈箱並帶入主頁 AI 對話（含看點備註列）──
+        # ── B. 檢視器點「AI 創作」直接關閉燈箱並帶入主頁 AI 創作（含看點備註列）──
         cdp.eval_js("document.querySelector('#vw-expand-btn').click();")
         time.sleep(0.45)
         assert cdp.eval_js("return document.querySelector('#viewer-root')?.classList.contains('hidden');") is True
@@ -1801,14 +1871,14 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.25)
 
         # ── C. 電腦本機端放寬驗證：切分頁／pagehide 不自動上鎖；僅手動點上鎖才會鎖並清零 AI 會話 ──
-        cdp.eval_js("document.querySelector('#bb-back').click();")
+        cdp.eval_js("document.querySelector('#tb-back').click();")
         time.sleep(0.35)
 
         # 模擬電腦端觸發 pagehide / visibilitychange，不應自動上鎖也不應清空 AI 對話
         cdp.eval_js("window.dispatchEvent(new Event('pagehide'));")
         time.sleep(0.25)
         assert cdp.eval_js("return !document.querySelector('input[type=\"password\"]');") is True, "電腦端 pagehide 不應自動上鎖"
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn').click();")
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn').click();")
         time.sleep(0.25)
         still_kept = cdp.eval_js("return document.querySelector('#aic-messages')?.innerText || '';")
         assert "背景續跑完成段落一（已注1條）與段落二" in still_kept
@@ -1825,7 +1895,7 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.2)
 
         # 重新產出一段內容後按「上鎖」-> 上鎖畫面清空 DOM 遮蔽隱私，解鎖後保留 AI 產出
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn').click();")
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn').click();")
         time.sleep(0.3)
         cdp.eval_js("document.querySelector('#aic-send-btn').click();")
         time.sleep(2.4)
@@ -1833,7 +1903,7 @@ def test_ai_exit_guard_and_session_persistence():
         cdp.eval_js("document.querySelector('[data-close-modal]')?.click();")
         time.sleep(0.2)
 
-        cdp.eval_js("document.querySelector('#bb-lock').click();")
+        cdp.eval_js("document.querySelector('#tb-lock-btn').click();")
         time.sleep(0.8)
         locked_state = cdp.eval_js(
             """
@@ -1854,7 +1924,7 @@ def test_ai_exit_guard_and_session_persistence():
             """
         )
         time.sleep(0.9)
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn').click();")
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn').click();")
         time.sleep(0.35)
         after_unlock_chat = cdp.eval_js("return document.querySelector('#aic-messages')?.innerText || '';")
         assert "背景續跑完成段落一（已注1條）與段落二" in after_unlock_chat, "上鎖重登後應保留 AI 產出，僅由使用者手動點清空清除"
@@ -1864,7 +1934,7 @@ def test_ai_exit_guard_and_session_persistence():
         time.sleep(0.35)
         cdp.call("Page.reload", {"ignoreCache": True})
         time.sleep(1.1)
-        cdp.eval_js("document.querySelector('#bb-ai-chat-btn')?.click();")
+        cdp.eval_js("document.querySelector('#tb-ai-chat-btn')?.click();")
         time.sleep(0.4)
         after_reload_clear = (cdp.eval_js("return document.querySelector('#aic-messages')?.innerText || '';") or "").strip()
         assert after_reload_clear == "", f"清空上下文重開後不應殘留舊輸出，卻出現：{after_reload_clear!r}"

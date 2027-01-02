@@ -1,4 +1,4 @@
-// 新增內容三合一抽屜（丟連結下載 / 上傳檔案 / 新增標籤）
+// 新增內容三合一抽屜（丟連結下載 / 上傳檔案 / 新增標籤；草稿僅留存記憶體，上鎖清零）
 
 import { api, armFilePickerSuppression, escapeHtml, extractFirstUrl } from '../api.js';
 import { dom } from '../core/dom.js';
@@ -11,17 +11,37 @@ import { toast } from '../ui/toast.js';
 import { openCollectionEditorModal } from './collections_sheet.js';
 import { renderClipboardBar, syncDownloadStatusQuietly } from './downloads.js';
 
+// 僅保存在記憶體中，避免誤點外部遺失已填網址與標籤；送出成功或上鎖即清空
+let addSheetDraft = {
+  url: '',
+  tagIds: null,
+};
+
+export function clearAddSheetDraft() {
+  addSheetDraft = { url: '', tagIds: null };
+}
+
 export function openAddSheet({ initialTab = 'url', initialUrl = '', initialTagIds = null } = {}) {
   let activeTab = initialTab;
-  const selectedTagIds = new Set(Array.isArray(initialTagIds) ? initialTagIds : getDefaultAddTagIds());
-  let urlDraft = initialUrl || '';
+  const fallbackTags = Array.isArray(initialTagIds)
+    ? initialTagIds
+    : (Array.isArray(addSheetDraft.tagIds) ? addSheetDraft.tagIds : getDefaultAddTagIds());
+  const selectedTagIds = new Set(fallbackTags);
+  let urlDraft = initialUrl ? String(initialUrl) : (addSheetDraft.url || '');
   let pickedFiles = [];
+
+  const syncDraft = () => {
+    addSheetDraft.url = urlDraft;
+    addSheetDraft.tagIds = [...selectedTagIds];
+  };
+  syncDraft();
 
   function mountPicker(host, hintEl) {
     const updateHint = () => {
+      syncDraft();
       if (!hintEl) return;
       hintEl.textContent = selectedTagIds.size === 0
-        ? '未選標籤，將歸入「無標籤」'
+        ? '未選標籤，將歸入「未加標籤」'
         : `已選 ${selectedTagIds.size} 個標籤（可複選）`;
     };
     mountTagChipPicker({
@@ -54,15 +74,23 @@ export function openAddSheet({ initialTab = 'url', initialUrl = '', initialTagId
         </form>
       `;
       const input = body.querySelector('#dl-url-input');
-      input.addEventListener('input', () => { urlDraft = input.value; });
+      input.addEventListener('input', () => {
+        urlDraft = input.value;
+        syncDraft();
+      });
       mountPicker(body.querySelector('#add-tag-picker'), body.querySelector('#add-tag-hint'));
 
       body.querySelector('#dl-paste-btn').addEventListener('click', async () => {
         try {
           const text = await navigator.clipboard.readText();
           const extracted = extractFirstUrl(text) || text.trim();
-          if (extracted) { urlDraft = extracted; input.value = extracted; }
-          else toast('剪貼簿目前沒有文字');
+          if (extracted) {
+            urlDraft = extracted;
+            input.value = extracted;
+            syncDraft();
+          } else {
+            toast('剪貼簿目前沒有文字');
+          }
         } catch {
           toast('瀏覽器未授權讀取剪貼簿，請直接長按貼上', true);
         }
@@ -78,6 +106,7 @@ export function openAddSheet({ initialTab = 'url', initialUrl = '', initialTagId
         btn.textContent = '加入中…';
         try {
           await api.enqueueDownload(url, [...selectedTagIds]);
+          clearAddSheetDraft();
           state.dismissedClipUrls.add(url);
           if (state.clipUrl === url) {
             state.clipUrl = '';
@@ -124,6 +153,7 @@ export function openAddSheet({ initialTab = 'url', initialUrl = '', initialTagId
         try {
           const tagList = [...selectedTagIds];
           const res = await api.uploadMedia(pickedFiles, tagList);
+          clearAddSheetDraft();
           if (tagList.length === 0) {
             const u = getUntaggedFallback();
             if (u?.cover_url) invalidateThumbUrl(u.cover_url);

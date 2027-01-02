@@ -324,7 +324,7 @@ export function mountWdTagPanel({
         const cnt = statsData ? Number(statsData.tag_total_images || 0) : Number(latest?.count || 0);
         const ok = await confirmDanger({
           title: `以「${engName}」重掃「${latest?.name || '此標籤'}」？`,
-          message: `將使用 ${engName} 重新萃取此標籤的 ${cnt} 張靜態圖特徵詞條（純 CPU 背景執行）。`,
+          message: `將使用 ${engName} 重新分析此標籤的 ${cnt} 張圖片特徵詞條（純 CPU 背景執行）。`,
           confirmText: '開始重掃',
         });
         if (!ok) return;

@@ -309,7 +309,7 @@ export function openCoverEditor({
     const panel = container.querySelector('#ce-tab-panel');
     if (!panel) return;
     disconnectPickerObserver();
-    const scopeName = isUntagged ? '「無標籤」' : (isCollection ? '此集合' : '此標籤');
+    const scopeName = isUntagged ? '「未加標籤」' : (isCollection ? '此集合' : '此標籤');
 
     if (state.tab === 'image') {
       if (!state.loadedImages) {

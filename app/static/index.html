@@ -26,16 +26,19 @@
 
   <!-- 主應用介面 -->
   <div id="app-root" class="app-root hidden">
-    <!-- 頂部極簡唯讀標題條 -->
+    <!-- 電腦版（>=960px）X 風格窄版純圖示左側導覽欄 -->
+    <aside id="side-rail" class="side-rail" aria-label="桌面導覽"></aside>
+
+    <!-- 頂部極簡標題條 -->
     <header id="topbar" class="topbar"></header>
 
     <!-- 主內容區（首頁標籤封面牆 / 媒體原比例瀑布流） -->
     <main id="content" class="content"></main>
 
-    <!-- 剪貼簿快速下載浮動列（僅在首頁偵測到外部連結時停靠於底部 Dock 上方） -->
+    <!-- 剪貼簿快速下載浮動列 -->
     <div id="clip-bar" class="clip-bar-wrap hidden" aria-live="polite"></div>
 
-    <!-- 底部拇指區主操作列（統一整合首頁操作、標籤篩選與批次選取列） -->
+    <!-- 手機版（<960px）固定純圖示操作列 & 雙端批次多選工作台 -->
     <nav id="bottom-bar" class="bottom-bar" aria-label="主要操作"></nav>
   </div>
 

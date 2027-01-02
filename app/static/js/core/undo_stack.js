@@ -1,4 +1,6 @@
-// 純記憶體可撤銷操作堆疊（最多 25 步，鎖定瞬間清零）
+// 純記憶體可撤銷操作堆疊（最多 25 步，鎖定瞬間清零；失敗時保留步驟供重試）
+
+import { toast } from '../ui/toast.js';
 
 const MAX_UNDO_STEPS = 25;
 const stack = [];
@@ -19,6 +21,10 @@ export async function performUndo() {
   try {
     await top.undo();
     return top;
+  } catch (err) {
+    stack.push(top);
+    toast(err?.detail || '復原失敗，請再試一次', true);
+    return false;
   } finally {
     busy = false;
   }

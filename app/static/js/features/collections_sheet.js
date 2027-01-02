@@ -8,16 +8,16 @@ import { mountTagChipPicker } from '../ui/tag_chip_picker.js';
 import { toast } from '../ui/toast.js';
 
 const SORT_OPTIONS = [
+  { value: 'newest', label: '最新加入' },
   { value: 'hot', label: '熱度' },
-  { value: 'newest', label: '最新' },
   { value: 'random', label: '隨機' },
 ];
 
 const TYPE_OPTIONS = [
-  { value: 'all', label: '全' },
-  { value: 'static', label: '靜圖' },
+  { value: 'all', label: '全部' },
+  { value: 'static', label: '圖片' },
   { value: 'gif', label: 'GIF' },
-  { value: 'video', label: '片' },
+  { value: 'video', label: '影片' },
 ];
 
 export function openCollectionEditorModal({

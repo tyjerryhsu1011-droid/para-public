@@ -1,0 +1,739 @@
+/* 雙端外殼與 X 圖片導向精雕：電腦窄版純圖示左側 Rail（>=960px）＋手機固定 5 顆純圖示底列（<960px）＋檢視器右側抽屜 */
+
+/* ── 鍵盤無障礙清晰外框（僅鍵盤導覽時出現，滑鼠點擊不干擾視覺） ── */
+:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.cat-card:focus-visible,
+.media-tile:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+  border-color: var(--blue);
+}
+
+/* ── 雙端顯隱工具類 ── */
+.desktop-only-btn,
+.desktop-only-inline {
+  display: none !important;
+}
+
+.side-rail {
+  display: none;
+}
+
+/* ── 電腦版（>= 960px）：X 風格窄版純圖示左側 Rail（68px），取消底部下巴 ── */
+@media (min-width: 960px) {
+  .mobile-only-btn,
+  .mobile-only-flex {
+    display: none !important;
+  }
+
+  .desktop-only-btn {
+    display: inline-flex !important;
+  }
+
+  .desktop-only-inline {
+    display: inline !important;
+  }
+
+  .side-rail {
+    display: flex;
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: var(--rail-w);
+    z-index: 60;
+    background: #000000;
+    border-left: 1px solid var(--border);
+  }
+
+  .rail-inner {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 0 14px;
+    gap: 6px;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .rail-inner::-webkit-scrollbar {
+    display: none;
+  }
+
+  .rail-brand-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 6px;
+    transition: background-color 0.14s ease, transform 0.12s ease;
+  }
+
+  .rail-brand-btn:hover {
+    background: var(--surface-3);
+  }
+
+  .rail-brand-btn:active {
+    transform: scale(0.93);
+  }
+
+  .rail-brand-btn .brand-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 4px;
+  }
+
+  .rail-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .rail-sep {
+    width: 28px;
+    height: 1px;
+    background: var(--border);
+    margin: 4px 0;
+    flex-shrink: 0;
+  }
+
+  .rail-bottom {
+    margin-top: auto;
+    padding-top: 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .rail-btn {
+    position: relative;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  }
+
+  .rail-btn svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.85;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .rail-btn:hover {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+
+  .rail-btn:active {
+    transform: scale(0.93);
+  }
+
+  .rail-btn.is-active {
+    color: var(--text);
+    background: var(--surface-3);
+  }
+
+  .rail-btn.is-active::before {
+    content: "";
+    position: absolute;
+    right: -12px;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 2px 0 0 2px;
+    background: var(--blue);
+  }
+
+  .rail-btn.has-active-filter {
+    color: var(--blue);
+  }
+
+  .rail-btn.is-primary-add {
+    width: 42px;
+    height: 42px;
+    border-radius: 999px;
+    background: var(--blue);
+    color: #ffffff;
+  }
+
+  .rail-btn.is-primary-add:hover {
+    background: var(--blue-bright);
+    color: #ffffff;
+  }
+
+  .rail-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3.5px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+  }
+
+  .rail-badge.is-blue {
+    background: var(--blue);
+    border-color: #000000;
+    color: #ffffff;
+  }
+
+  .rail-filter-dot {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--blue);
+    box-shadow: 0 0 0 2px #000000;
+  }
+
+  .rail-btn .queue-badge {
+    top: 4px;
+    right: 4px;
+  }
+
+  /* 主畫面讓出右側 68px Rail，滑鼠操作與右側抽屜集中於順手側 */
+  .topbar {
+    margin-left: 0;
+    margin-right: var(--rail-w);
+    width: calc(100% - var(--rail-w));
+    min-height: 52px;
+    padding: 0 20px;
+  }
+
+  .content {
+    margin-left: 0;
+    margin-right: var(--rail-w);
+    width: calc(100% - var(--rail-w));
+    max-width: none;
+    padding: 16px 20px 40px;
+  }
+
+  .app-root.view-home .content {
+    padding: 0 0 40px;
+  }
+
+  .app-root.view-gallery .content {
+    padding: 16px 20px 44px;
+  }
+
+  .app-root.view-gallery.is-select-mode .content {
+    padding-bottom: 184px;
+  }
+
+  /* 電腦版首頁：右側 Rail 已有固定直達入口，隱藏重複橫條讓滿屏全是純大圖牆 */
+  .app-root.view-home .home-summary-bar {
+    display: none;
+  }
+
+  /* 取消電腦版底部常駐下巴；僅於多選模式浮動顯示 */
+  .app-root:not(.is-select-mode) .bottom-bar {
+    display: none;
+  }
+
+  .app-root.is-select-mode .bottom-bar {
+    left: 20px;
+    right: calc(var(--rail-w) + 20px);
+    bottom: 16px;
+    max-width: 960px;
+    margin: 0 auto;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-float);
+    background: rgba(10, 11, 13, 0.96);
+    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.86);
+    overflow: hidden;
+  }
+
+  .app-root.is-select-mode .bottom-bar-inner {
+    max-width: none;
+    padding: 2px 8px;
+  }
+
+  /* 剪貼簿快速下載條在電腦版貼底懸浮且避開右側 Rail */
+  .clip-bar-wrap {
+    left: 0;
+    right: var(--rail-w);
+    bottom: 16px;
+    width: calc(100% - var(--rail-w));
+    padding: 0 20px;
+  }
+
+  .clip-pill {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-float);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.78);
+  }
+
+  .app-root.has-clip-bar .content {
+    padding-bottom: 84px;
+  }
+
+  /* 電腦版中小型工具視窗改為右側抽屜（寬 420px），不遮滿畫面 */
+  .modal-root.is-drawer-modal,
+  .submodal-root.is-drawer-modal {
+    justify-content: flex-end;
+    padding: 0;
+  }
+
+  .modal-root.is-drawer-modal > .sheet,
+  .submodal-root.is-drawer-modal > .sheet {
+    width: min(420px, 100vw);
+    max-width: 420px;
+    border-right: none;
+    border-left: 1px solid var(--border);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.72);
+    animation: drawerSlideIn 0.16s var(--ease-out);
+  }
+
+  @keyframes drawerSlideIn {
+    from { transform: translateX(24px); opacity: 0.6; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+}
+
+/* ── 圖片懸停直接顯示勾選框（滑鼠不必先進多選模式即可點選） ── */
+@media (hover: hover) and (pointer: fine) {
+  .media-tile:hover .select-check,
+  .media-tile:focus-within .select-check {
+    display: flex;
+  }
+
+  .select-check:hover {
+    border-color: #ffffff;
+    background: rgba(29, 155, 240, 0.45);
+  }
+}
+
+.untagged-grid.select-mode .select-check {
+  display: flex;
+}
+
+/* ── 手機版（< 960px）拇指單手與 >=40px 觸控熱區補強 ── */
+@media (max-width: 959px) {
+  .dock-btn {
+    height: 56px;
+    min-height: 56px;
+  }
+
+  .topbar-icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .cat-menu-btn {
+    width: 40px;
+    height: 40px;
+    top: 4px;
+    left: 4px;
+    right: auto;
+    background: rgba(0, 0, 0, 0.48);
+  }
+
+  .dock-batch-row {
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-wrap: nowrap;
+  }
+
+  .dock-batch-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dock-batch-row .btn-sm,
+  .dock-batch-sel-btns .btn-sm {
+    min-height: 40px;
+    padding: 0 11px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .dock-qtag-chip {
+    min-height: 36px;
+    padding: 0 11px;
+  }
+
+  .viewer-del-mini {
+    width: 40px;
+    height: 40px;
+  }
+
+  .clip-bar-wrap {
+    bottom: calc(57px + var(--safe-bottom));
+  }
+}
+
+.dock-filter-dot.is-error {
+  background: var(--red);
+}
+
+/* 手機「更多」抽屜項目數值欄 */
+.mm-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-val svg {
+  width: 16px;
+  height: 16px;
+}
+
+.mm-val.is-blue {
+  color: var(--blue-bright);
+}
+
+.mm-val.is-err {
+  color: var(--red-soft);
+}
+
+/* ── 檢視器升級：左上關閉鈕＋電腦版可切換右側標籤抽屜（預設全螢幕大圖） ── */
+.viewer {
+  flex-direction: row;
+}
+
+.viewer-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.viewer-main .viewer-hud-top,
+.viewer-main .viewer-hud-bottom,
+.viewer-main .viewer-nav-arrow,
+.viewer-main .viewer-tag-dock {
+  position: absolute;
+}
+
+.viewer-main .viewer-img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.viewer-close-btn {
+  position: absolute;
+  left: 14px;
+  top: calc(10px + var(--safe-top));
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.64);
+  border: 1px solid var(--border);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.viewer-close-btn svg {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.viewer-close-btn:hover {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+
+.viewer-close-btn:active {
+  transform: scale(0.93);
+}
+
+.viewer-pill-btn.is-active {
+  border-color: var(--blue);
+  color: var(--blue-bright);
+  background: rgba(29, 155, 240, 0.14);
+}
+
+.viewer-drawer {
+  display: none;
+  flex-direction: column;
+  width: 320px;
+  flex-shrink: 0;
+  height: 100%;
+  background: #000000;
+  border-left: 1px solid var(--border);
+  z-index: 5020;
+  touch-action: auto;
+  user-select: text;
+}
+
+@media (min-width: 960px) {
+  .viewer-close-btn {
+    left: auto;
+    right: 14px;
+  }
+
+  .viewer-source-btn {
+    right: 64px;
+    top: calc(16px + var(--safe-top));
+  }
+
+  .viewer.has-drawer .viewer-drawer {
+    display: flex;
+  }
+
+  .viewer.has-drawer .viewer-tag-dock {
+    display: none;
+  }
+}
+
+.vd-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.vd-title {
+  font-size: var(--fs-lg);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.vd-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.vd-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vd-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vd-sec-title {
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.vd-sec-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vd-link-btn {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: color 0.14s ease;
+}
+
+.vd-link-btn.is-ok:hover {
+  color: var(--ok-accent);
+}
+
+.vd-link-btn.is-del:hover {
+  color: var(--red-soft);
+}
+
+/* AI 標籤逐一確認／移除清單（電腦抽屜與手機單張標籤抽屜共用） */
+.ts-ai-cleanup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vd-ai-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.vd-ai-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ai-bg);
+  border: 1px solid var(--ai-border);
+}
+
+.vd-ai-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vd-ai-conf {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.vd-ai-act {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.45);
+  color: var(--text-muted);
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.vd-ai-act svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vd-ai-act.is-ok:hover {
+  color: var(--ok-accent);
+  border-color: var(--ok-border);
+  background: var(--ok-bg);
+}
+
+.vd-ai-act.is-del:hover {
+  color: var(--red-soft);
+  border-color: rgba(244, 33, 46, 0.45);
+  background: rgba(244, 33, 46, 0.14);
+}
+
+.vd-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.vd-chip:hover {
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.vd-chip.is-manual {
+  background: var(--surface-3);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.vd-chip.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.vd-chip.is-fmt {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.vd-chip-x {
+  opacity: 0.7;
+  font-weight: 700;
+}
+
+.vd-empty {
+  font-size: var(--fs-sm);
+  color: var(--text-dim);
+}
+
+.vd-search-wrap {
+  margin-bottom: 4px;
+}
+
+.vd-search-input {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  font-size: var(--fs-sm);
+}
+
+.vd-pool {
+  max-height: 220px;
+  overflow-y: auto;
+}

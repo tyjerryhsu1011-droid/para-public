@@ -90,7 +90,7 @@ export function openLibraryMediaPickerModal({
 
     tagsHost.innerHTML = `
       <button type="button" class="seg-btn ${isAll ? 'active' : ''}" data-lib-tag="__all__">全部</button>
-      <button type="button" class="seg-btn ${filterUntagged ? 'active' : ''}" data-lib-tag="__untagged__">無標籤</button>
+      <button type="button" class="seg-btn ${filterUntagged ? 'active' : ''}" data-lib-tag="__untagged__">未加標籤</button>
       ${visible.map((t) => `
         <button type="button" class="seg-btn ${selectedTagIds.has(t.id) ? 'active' : ''}" data-lib-tag="${escapeHtml(t.id)}">${escapeHtml(t.name)}</button>
       `).join('')}

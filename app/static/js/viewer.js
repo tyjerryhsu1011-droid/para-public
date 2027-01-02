@@ -1,12 +1,16 @@
-// 全螢幕沉浸媒體瀏覽器（手勢滑動、縮放、靜音影片、AI/人工標籤區分、文字擴寫、前後張預載與 LQIP）
+// 全螢幕沉浸媒體瀏覽器（手勢滑動、縮放、靜音影片、電腦版可切換右側標籤抽屜、逐一確認 AI 標籤與焦點歸還）
 
-import { escapeHtml, maskMediaSession } from './api.js';
+import { api, escapeHtml, maskMediaSession } from './api.js';
+import { events, upsertTagInState } from './core/store.js';
 import { getCachedThumbUrl } from './core/thumb_cache.js';
-import { icon } from './ui/icons.js';
+import { performUndo, pushUndo } from './core/undo_stack.js';
+import { icon, ICONS } from './ui/icons.js';
+import { toast } from './ui/toast.js';
 
 export function createViewer({
   rootEl,
   getTagDetails,
+  getAllTags,
   getAiButtonBadges,
   canHandleKey,
   onEscape,
@@ -14,6 +18,8 @@ export function createViewer({
   onItemChange,
   onRecordView,
   onEditTags,
+  onTagsMutated,
+  onNoteMutated,
   onQuickOrganize,
   onOpenSource,
   onExpand,
@@ -24,7 +30,10 @@ export function createViewer({
   let openFlag = false;
   let hudVisible = true;
   let tagStripExpanded = false;
+  let drawerOpen = false;
+  let drawerSearch = '';
   let videoMuted = true;
+  let returnFocusEl = null;
 
   let scale = 1;
   let panX = 0;
@@ -33,6 +42,10 @@ export function createViewer({
   let activeVideoEl = null;
   let activeImgEl = null;
   const preloadedImgs = new Map(); // mediaId -> Image
+
+  function isDesktopViewport() {
+    return window.innerWidth >= 960;
+  }
 
   function currentItem() {
     return items[index] || null;
@@ -96,10 +109,44 @@ export function createViewer({
     activeImgEl.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
   }
 
+  function snapshotItem(item) {
+    return {
+      tag_ids: [...(item.tag_ids || [])],
+      tag_details: (item.tag_details || []).map((d) => ({ ...d })),
+      reviewed_at: item.reviewed_at ?? null,
+    };
+  }
+
+  function applyMutationResponse(item, res) {
+    item.tag_ids = Array.isArray(res.tag_ids) ? [...res.tag_ids] : [];
+    item.tag_details = Array.isArray(res.tag_details) ? [...res.tag_details] : [];
+    item.has_ai_tags = item.tag_details.some((d) => d.source === 'ai');
+    item.ai_tag_count = item.tag_details.filter((d) => d.source === 'ai').length;
+    if (res.reviewed_at !== undefined) item.reviewed_at = res.reviewed_at;
+    syncCurrentTagStrip();
+    if (drawerOpen) renderDrawerBody();
+    onTagsMutated?.(item.id, res);
+  }
+
+  function pushItemUndo(item, prev, label) {
+    pushUndo({
+      label,
+      undo: async () => {
+        const restored = await api.setMediaTags(item.id, prev.tag_ids, {
+          tag_entries: prev.tag_details,
+          reviewed_at: prev.reviewed_at,
+          update_reviewed: true,
+          apply_logic: false,
+        });
+        applyMutationResponse(item, restored);
+      },
+    });
+  }
+
   function buildTagStripHtml(item) {
     const details = (typeof getTagDetails === 'function' ? getTagDetails(item) : []) || [];
     if (details.length === 0) {
-      return `<button type="button" class="viewer-tag-pill viewer-tag-toggle is-untagged" id="vw-tag-toggle"><span>無標籤</span></button>`;
+      return `<button type="button" class="viewer-tag-pill viewer-tag-toggle is-untagged" id="vw-tag-toggle"><span>未加標籤</span></button>`;
     }
     const toggleBtn = `
       <button type="button" class="viewer-tag-pill viewer-tag-toggle${tagStripExpanded ? ' is-open' : ''}" id="vw-tag-toggle" aria-expanded="${tagStripExpanded ? 'true' : 'false'}">
@@ -125,6 +172,256 @@ export function createViewer({
     const item = currentItem();
     if (!strip || !item) return;
     strip.innerHTML = buildTagStripHtml(item);
+  }
+
+  function buildDrawerBodyHtml(item) {
+    const details = (typeof getTagDetails === 'function' ? getTagDetails(item) : []) || [];
+    const aiTags = details.filter((d) => d.source === 'ai');
+    const manualTags = details.filter((d) => d.source !== 'ai');
+    const itemTagSet = new Set(item.tag_ids || []);
+    const allTags = (typeof getAllTags === 'function' ? getAllTags() : []).filter((t) => !t.is_format_tag);
+    const q = drawerSearch.trim().toLowerCase();
+    const filteredPool = q
+      ? allTags.filter((t) => t.name.toLowerCase().includes(q))
+      : allTags.filter((t) => !itemTagSet.has(t.id));
+    const exactExists = q && allTags.some((t) => t.name.toLowerCase() === q);
+
+    return `
+      ${aiTags.length > 0 ? `
+        <div class="vd-sec">
+          <div class="vd-sec-head">
+            <span class="vd-sec-title">AI 標籤 (${aiTags.length})</span>
+            <div class="vd-sec-acts">
+              <button type="button" class="vd-link-btn is-ok" id="vd-confirm-all-ai">全部正確</button>
+              <button type="button" class="vd-link-btn is-del" id="vd-strip-all-ai">全部移除</button>
+            </div>
+          </div>
+          <div class="vd-ai-list">
+            ${aiTags.map((d) => {
+              const pct = d.confidence ? `${Math.round(d.confidence * 100)}%` : '';
+              return `
+                <div class="vd-ai-row">
+                  <span class="vd-ai-name" title="${escapeHtml(d.evidence || '')}">${escapeHtml(d.name)}</span>
+                  ${pct ? `<span class="vd-ai-conf">${pct}</span>` : ''}
+                  <button type="button" class="vd-ai-act is-ok" data-vd-confirm="${escapeHtml(d.tag_id)}" aria-label="確認 ${escapeHtml(d.name)}" title="標記正確">${ICONS.check}</button>
+                  <button type="button" class="vd-ai-act is-del" data-vd-reject="${escapeHtml(d.tag_id)}" aria-label="移除 ${escapeHtml(d.name)}" title="移除並否決">${ICONS.close}</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="vd-sec">
+        <div class="vd-sec-head"><span class="vd-sec-title">標籤</span></div>
+        <div class="vd-chip-wrap">
+          ${manualTags.length === 0
+            ? '<span class="vd-empty">未加標籤</span>'
+            : manualTags.map((d) => (
+              d.source === 'auto_format'
+                ? `<span class="vd-chip is-fmt">${escapeHtml(d.name)}</span>`
+                : `<button type="button" class="vd-chip is-manual" data-vd-remove="${escapeHtml(d.tag_id)}" title="點擊移除"><span>${escapeHtml(d.name)}</span><span class="vd-chip-x">×</span></button>`
+            )).join('')
+          }
+        </div>
+      </div>
+
+      <div class="vd-sec">
+        <div class="vd-sec-head"><span class="vd-sec-title">加上標籤</span></div>
+        <div class="search-input-wrap vd-search-wrap">
+          <span class="search-input-icon">${ICONS.search}</span>
+          <input id="vd-tag-search" class="input vd-search-input" type="search" value="${escapeHtml(drawerSearch)}" placeholder="搜尋或新建標籤…" autocomplete="off">
+        </div>
+        ${q && !exactExists ? `
+          <button type="button" class="tcp-quick-create" id="vd-quick-create">
+            ${ICONS.plus}<span>建立並加上「${escapeHtml(drawerSearch.trim())}」</span>
+          </button>
+        ` : ''}
+        <div class="vd-chip-wrap vd-pool">
+          ${filteredPool.slice(0, 48).map((t) => `
+            <button type="button" class="vd-chip ${itemTagSet.has(t.id) ? 'is-active' : ''}" data-vd-add="${escapeHtml(t.id)}">
+              <span>+ ${escapeHtml(t.name)}</span>
+            </button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="vd-sec">
+        <div class="vd-sec-head"><span class="vd-sec-title">備註</span></div>
+        <textarea id="vd-note-input" class="textarea tr-note-ta" rows="3" maxlength="500" placeholder="寫幾句這張圖的看點或重點…">${escapeHtml(item.user_note || '')}</textarea>
+      </div>
+    `;
+  }
+
+  function renderDrawerBody() {
+    const body = rootEl.querySelector('#vw-drawer-body');
+    const item = currentItem();
+    if (!body || !item) return;
+    const keepFocusSearch = document.activeElement?.id === 'vd-tag-search';
+    const selStart = keepFocusSearch ? document.activeElement.selectionStart : null;
+    body.innerHTML = buildDrawerBodyHtml(item);
+    bindDrawerEvents(body, item);
+    if (keepFocusSearch) {
+      const inp = body.querySelector('#vd-tag-search');
+      if (inp) {
+        inp.focus();
+        if (selStart !== null) inp.setSelectionRange(selStart, selStart);
+      }
+    }
+  }
+
+  function bindDrawerEvents(body, item) {
+    body.querySelectorAll('[data-vd-confirm]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.dataset.vdConfirm;
+        if (!tid) return;
+        const prev = snapshotItem(item);
+        btn.disabled = true;
+        try {
+          const res = await api.patchMediaTags(item.id, { confirm_ai_tag_ids: [tid] });
+          pushItemUndo(item, prev, '確認 AI 標籤');
+          applyMutationResponse(item, res);
+          toast('已確認 AI 標籤', { undoLabel: '復原', onUndo: () => performUndo() });
+        } catch (err) {
+          toast(err.detail || '操作失敗', true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    body.querySelectorAll('[data-vd-reject]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.dataset.vdReject;
+        if (!tid) return;
+        const prev = snapshotItem(item);
+        btn.disabled = true;
+        try {
+          const res = await api.patchMediaTags(item.id, { remove_tag_ids: [tid] });
+          pushItemUndo(item, prev, '移除 AI 標籤');
+          applyMutationResponse(item, res);
+          toast('已移除 AI 標籤', { undoLabel: '復原', onUndo: () => performUndo() });
+        } catch (err) {
+          toast(err.detail || '移除失敗', true);
+          btn.disabled = false;
+        }
+      });
+    });
+
+    body.querySelector('#vd-confirm-all-ai')?.addEventListener('click', async () => {
+      const prev = snapshotItem(item);
+      try {
+        const res = await api.patchMediaTags(item.id, { confirm_all_ai: true, mark_reviewed: true });
+        pushItemUndo(item, prev, '確認 AI 標籤');
+        applyMutationResponse(item, res);
+        toast('AI 標籤已確認正確', { undoLabel: '復原', onUndo: () => performUndo() });
+      } catch (err) {
+        toast(err.detail || '操作失敗', true);
+      }
+    });
+
+    body.querySelector('#vd-strip-all-ai')?.addEventListener('click', async () => {
+      const prev = snapshotItem(item);
+      try {
+        const res = await api.patchMediaTags(item.id, { strip_all_ai: true });
+        pushItemUndo(item, prev, '移除 AI 標籤');
+        applyMutationResponse(item, res);
+        toast('已移除全部 AI 標籤', { undoLabel: '復原', onUndo: () => performUndo() });
+      } catch (err) {
+        toast(err.detail || '移除失敗', true);
+      }
+    });
+
+    body.querySelectorAll('[data-vd-remove]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.dataset.vdRemove;
+        if (!tid) return;
+        const prev = snapshotItem(item);
+        try {
+          const res = await api.patchMediaTags(item.id, { remove_tag_ids: [tid] });
+          pushItemUndo(item, prev, '移除標籤');
+          applyMutationResponse(item, res);
+          toast('已移除標籤', { undoLabel: '復原', onUndo: () => performUndo() });
+        } catch (err) {
+          toast(err.detail || '移除失敗', true);
+        }
+      });
+    });
+
+    body.querySelectorAll('[data-vd-add]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const tid = btn.dataset.vdAdd;
+        if (!tid) return;
+        const prev = snapshotItem(item);
+        const has = (item.tag_ids || []).includes(tid);
+        try {
+          const res = await api.patchMediaTags(item.id, has ? { remove_tag_ids: [tid] } : { add_tag_ids: [tid] });
+          pushItemUndo(item, prev, has ? '移除標籤' : '加上標籤');
+          applyMutationResponse(item, res);
+        } catch (err) {
+          toast(err.detail || '更新標籤失敗', true);
+        }
+      });
+    });
+
+    const searchInp = body.querySelector('#vd-tag-search');
+    searchInp?.addEventListener('input', () => {
+      drawerSearch = searchInp.value;
+      renderDrawerBody();
+    });
+    searchInp?.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        searchInp.blur();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const first = body.querySelector('.vd-pool [data-vd-add]') || body.querySelector('#vd-quick-create');
+        first?.click();
+      }
+    });
+
+    body.querySelector('#vd-quick-create')?.addEventListener('click', async () => {
+      const name = drawerSearch.trim();
+      if (!name) return;
+      try {
+        const created = await api.createTag(name);
+        upsertTagInState(created);
+        drawerSearch = '';
+        const prev = snapshotItem(item);
+        const res = await api.patchMediaTags(item.id, { add_tag_ids: [created.id] });
+        pushItemUndo(item, prev, `加上「${created.name}」`);
+        applyMutationResponse(item, res);
+        events.emit('tags:changed', { silent: true });
+        toast(`已建立並加上「${created.name}」`);
+      } catch (err) {
+        toast(err.detail || '建立標籤失敗', true);
+      }
+    });
+
+    const noteEl = body.querySelector('#vd-note-input');
+    noteEl?.addEventListener('change', async () => {
+      const nextNote = String(noteEl.value || '').trim();
+      if (nextNote === String(item.user_note || '')) return;
+      try {
+        const nres = await api.updateMediaNote(item.id, nextNote);
+        item.user_note = nres.user_note;
+        onNoteMutated?.(item.id, nres.user_note);
+        toast('已儲存備註');
+      } catch (err) {
+        toast(err?.detail || '備註儲存失敗', true);
+      }
+    });
+  }
+
+  function setDrawerOpen(next) {
+    drawerOpen = Boolean(next) && isDesktopViewport();
+    rootEl.classList.toggle('has-drawer', drawerOpen);
+    const btn = rootEl.querySelector('#vw-tags-btn');
+    if (btn) btn.classList.toggle('is-active', drawerOpen);
+    if (drawerOpen) {
+      hudVisible = true;
+      updateHudState();
+      renderDrawerBody();
+    }
   }
 
   function syncAiButtonBadges() {
@@ -153,7 +450,7 @@ export function createViewer({
   }
 
   function updateHudState() {
-    rootEl.classList.toggle('hud-hidden', !hudVisible);
+    rootEl.classList.toggle('hud-hidden', !hudVisible && !drawerOpen);
     const muteBtn = rootEl.querySelector('#vw-mute-btn');
     if (muteBtn) {
       muteBtn.innerHTML = videoMuted
@@ -174,6 +471,8 @@ export function createViewer({
     scale = 1;
     panX = 0;
     panY = 0;
+    if (!isDesktopViewport()) drawerOpen = false;
+    rootEl.classList.toggle('has-drawer', drawerOpen);
 
     const isVideo = item.kind === 'video';
     const lqipUrl = !isVideo ? getCachedThumbUrl(item.thumb_url) : null;
@@ -183,57 +482,70 @@ export function createViewer({
     }
 
     rootEl.innerHTML = `
-      <div class="viewer-hud-top">
-        <div class="viewer-counter">${index + 1} / ${items.length}</div>
-        ${item.source_url && onOpenSource ? `
-          <button type="button" class="viewer-source-btn" id="vw-source-btn" title="檢視或複製來源網址" aria-label="來源網址">
-            ${icon('link', 'is-xs')}
-            <span>${escapeHtml(sourceHost || '來源')}</span>
+      <div class="viewer-main">
+        <div class="viewer-hud-top">
+          <button type="button" class="viewer-close-btn" id="vw-close-btn" aria-label="關閉檢視器" title="關閉 (Esc)">
+            ${ICONS.close}
           </button>
-        ` : ''}
-      </div>
+          <div class="viewer-counter">${index + 1} / ${items.length}</div>
+          ${item.source_url && onOpenSource ? `
+            <button type="button" class="viewer-source-btn" id="vw-source-btn" title="檢視或複製來源網址" aria-label="來源網址">
+              ${icon('link', 'is-xs')}
+              <span>${escapeHtml(sourceHost || '來源')}</span>
+            </button>
+          ` : ''}
+        </div>
 
-      ${index > 0 ? `<button type="button" class="viewer-nav-arrow prev" id="vw-prev-btn" aria-label="上一則"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>` : ''}
-      ${index < items.length - 1 ? `<button type="button" class="viewer-nav-arrow next" id="vw-next-btn" aria-label="下一則"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>` : ''}
+        ${index > 0 ? `<button type="button" class="viewer-nav-arrow prev" id="vw-prev-btn" aria-label="上一則"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></button>` : ''}
+        ${index < items.length - 1 ? `<button type="button" class="viewer-nav-arrow next" id="vw-next-btn" aria-label="下一則"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></button>` : ''}
 
-      <div class="viewer-stage" id="vw-stage">
-        <div class="viewer-media-wrap${isVideo ? ' is-video' : ''}" id="vw-media-wrap">
-          ${isVideo
-            ? `<video id="vw-video" class="viewer-video" src="${item.stream_url}" muted playsinline loop controls controlsList="nodownload" preload="auto"></video>`
-            : `${lqipUrl ? `<img class="viewer-lqip" id="vw-lqip" src="${lqipUrl}" alt="" aria-hidden="true">` : ''}<img id="vw-img" class="viewer-img" src="${item.stream_url}" alt="" draggable="false">`
-          }
+        <div class="viewer-stage" id="vw-stage">
+          <div class="viewer-media-wrap${isVideo ? ' is-video' : ''}" id="vw-media-wrap">
+            ${isVideo
+              ? `<video id="vw-video" class="viewer-video" src="${item.stream_url}" muted playsinline loop controls controlsList="nodownload" preload="auto"></video>`
+              : `${lqipUrl ? `<img class="viewer-lqip" id="vw-lqip" src="${lqipUrl}" alt="" aria-hidden="true">` : ''}<img id="vw-img" class="viewer-img" src="${item.stream_url}" alt="" draggable="false">`
+            }
+          </div>
+        </div>
+
+        <div class="viewer-tag-dock${isVideo ? ' is-video' : ''}" id="vw-tag-strip" aria-label="此項目標籤">
+          ${buildTagStripHtml(item)}
+        </div>
+
+        <div class="viewer-hud-bottom">
+          <div class="viewer-hud-bar">
+            ${isVideo ? `<button type="button" class="viewer-pill-btn" id="vw-mute-btn"></button>` : ''}
+            <button type="button" class="viewer-pill-btn${drawerOpen ? ' is-active' : ''}" id="vw-tags-btn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+              <span>標籤</span>
+            </button>
+            ${onQuickOrganize ? `
+              <button type="button" class="viewer-pill-btn" id="vw-triage-btn" aria-label="快速整理">
+                ${icon('bolt', 'is-sm')}
+                <span>整理</span>
+              </button>
+            ` : ''}
+            ${onExpand ? `
+              <button type="button" class="viewer-pill-btn viewer-ai-btn" id="vw-expand-btn" aria-label="帶入 AI 創作 (E)">
+                ${icon('flask', 'is-sm')}
+                <span>AI 創作</span>
+              </button>
+            ` : ''}
+            <span class="viewer-hud-spacer" aria-hidden="true"></span>
+            <button type="button" class="viewer-del-mini" id="vw-delete-btn" title="刪除" aria-label="刪除">
+              <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            </button>
+          </div>
         </div>
       </div>
 
-      <div class="viewer-tag-dock${isVideo ? ' is-video' : ''}" id="vw-tag-strip" aria-label="此項目標籤">
-        ${buildTagStripHtml(item)}
-      </div>
-
-      <div class="viewer-hud-bottom">
-        <div class="viewer-hud-bar">
-          ${isVideo ? `<button type="button" class="viewer-pill-btn" id="vw-mute-btn"></button>` : ''}
-          <button type="button" class="viewer-pill-btn" id="vw-tags-btn">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
-            <span>標籤</span>
-          </button>
-          ${onQuickOrganize ? `
-            <button type="button" class="viewer-pill-btn" id="vw-triage-btn" aria-label="快速整理">
-              ${icon('bolt', 'is-sm')}
-              <span>整理</span>
-            </button>
-          ` : ''}
-          ${onExpand ? `
-            <button type="button" class="viewer-pill-btn viewer-ai-btn" id="vw-expand-btn" aria-label="帶入主頁 AI 對話 (E)">
-              ${icon('flask', 'is-sm')}
-              <span>AI 對話</span>
-            </button>
-          ` : ''}
-          <span class="viewer-hud-spacer" aria-hidden="true"></span>
-          <button type="button" class="viewer-del-mini" id="vw-delete-btn" title="刪除" aria-label="刪除">
-            <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
-          </button>
+      <aside class="viewer-drawer" id="vw-drawer" aria-label="標籤與備註">
+        <div class="vd-header">
+          <span class="vd-title">標籤與備註</span>
+          <button type="button" class="icon-btn" id="vw-drawer-close" aria-label="收合側欄">${ICONS.close}</button>
         </div>
-      </div>
+        <div class="vd-body" id="vw-drawer-body"></div>
+      </aside>
     `;
 
     activeVideoEl = rootEl.querySelector('#vw-video');
@@ -261,6 +573,7 @@ export function createViewer({
     }
 
     updateHudState();
+    if (drawerOpen) renderDrawerBody();
     syncAiButtonBadges();
     bindViewerEvents();
     preloadNeighbors();
@@ -276,7 +589,19 @@ export function createViewer({
     return true;
   }
 
+  function openTagsPanel() {
+    const item = currentItem();
+    if (!item) return;
+    if (isDesktopViewport()) {
+      setDrawerOpen(!drawerOpen);
+    } else {
+      onEditTags?.(item);
+    }
+  }
+
   function bindViewerEvents() {
+    rootEl.querySelector('#vw-close-btn')?.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+    rootEl.querySelector('#vw-drawer-close')?.addEventListener('click', (e) => { e.stopPropagation(); setDrawerOpen(false); });
     rootEl.querySelector('#vw-prev-btn')?.addEventListener('click', (e) => { e.stopPropagation(); step(-1); });
     rootEl.querySelector('#vw-next-btn')?.addEventListener('click', (e) => { e.stopPropagation(); step(1); });
     rootEl.querySelector('#vw-mute-btn')?.addEventListener('click', (e) => {
@@ -289,8 +614,7 @@ export function createViewer({
     });
     const openTagsHandler = (e) => {
       e.stopPropagation();
-      const item = currentItem();
-      if (item) onEditTags?.(item);
+      openTagsPanel();
     };
     rootEl.querySelector('#vw-tags-btn')?.addEventListener('click', openTagsHandler);
     rootEl.querySelector('#vw-triage-btn')?.addEventListener('click', (e) => {
@@ -402,8 +726,8 @@ export function createViewer({
       if (Math.hypot(dx, dy) > 8) moved = true;
 
       if (mode === 'pan' && activeImgEl) {
-        const maxX = (window.innerWidth * (scale - 1)) / 2;
-        const maxY = (window.innerHeight * (scale - 1)) / 2;
+        const maxX = (stage.clientWidth * (scale - 1)) / 2;
+        const maxY = (stage.clientHeight * (scale - 1)) / 2;
         panX = Math.max(-maxX, Math.min(maxX, startPanX + dx));
         panY = Math.max(-maxY, Math.min(maxY, startPanY + dy));
         applyImageTransform(false);
@@ -459,14 +783,15 @@ export function createViewer({
           const tapY = e.clientY;
           singleTapTimer = setTimeout(() => {
             if (activeImgEl && scale <= 1.05) {
-              const vw = window.innerWidth || 1;
-              const vh = window.innerHeight || 1;
-              const inMiddleBand = tapY > vh * 0.14 && tapY < vh * 0.84;
-              if (inMiddleBand && tapX < vw * 0.34 && index > 0) {
+              const rect = stage.getBoundingClientRect();
+              const rx = tapX - rect.left;
+              const ry = tapY - rect.top;
+              const inMiddleBand = ry > rect.height * 0.14 && ry < rect.height * 0.84;
+              if (inMiddleBand && rx < rect.width * 0.34 && index > 0) {
                 step(-1);
                 return;
               }
-              if (inMiddleBand && tapX > vw * 0.66 && index < items.length - 1) {
+              if (inMiddleBand && rx > rect.width * 0.66 && index < items.length - 1) {
                 step(1);
                 return;
               }
@@ -480,7 +805,7 @@ export function createViewer({
       }
 
       if (mode === 'swipeX') {
-        const threshold = Math.min(90, window.innerWidth * 0.2);
+        const threshold = Math.min(90, stage.clientWidth * 0.2);
         if (lastDx < -threshold && index < items.length - 1) step(1);
         else if (lastDx > threshold && index > 0) step(-1);
         else {
@@ -514,6 +839,10 @@ export function createViewer({
 
     if (e.key === 'Escape') {
       e.preventDefault();
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return;
+      }
       if (typeof onEscape === 'function' && onEscape() === true) return;
       close();
     }
@@ -529,8 +858,8 @@ export function createViewer({
       activeVideoEl.muted = videoMuted;
       updateHudState();
     } else if (e.key === 't' || e.key === 'T') {
-      const item = currentItem();
-      if (item) { e.preventDefault(); onEditTags?.(item); }
+      e.preventDefault();
+      openTagsPanel();
     } else if ((e.key === 'e' || e.key === 'E') && onExpand) {
       const item = currentItem();
       if (item) { e.preventDefault(); onExpand(item); }
@@ -543,38 +872,59 @@ export function createViewer({
   window.addEventListener('keydown', onKeyDown);
 
   function open(itemList, startIndex) {
+    returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     items = [...itemList];
     index = Math.max(0, Math.min(items.length - 1, startIndex));
     openFlag = true;
     hudVisible = true;
     tagStripExpanded = false;
+    drawerOpen = false;
+    drawerSearch = '';
     rootEl.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     renderCurrent();
+    requestAnimationFrame(() => rootEl.querySelector('#vw-close-btn')?.focus({ preventScroll: true }));
   }
 
   function close() {
     if (!openFlag) return;
+    const ret = returnFocusEl;
+    returnFocusEl = null;
     openFlag = false;
+    drawerOpen = false;
     clearActiveMedia();
     clearPreloads();
     rootEl.innerHTML = '';
+    rootEl.classList.remove('has-drawer', 'hud-hidden');
     rootEl.classList.add('hidden');
     document.body.style.overflow = '';
     onClose?.();
+    if (ret && document.contains(ret)) {
+      requestAnimationFrame(() => { try { ret.focus({ preventScroll: true }); } catch { /* 忽略 */ } });
+    }
   }
 
   function updateItemTags(mediaId, nextTagIds, nextTagDetails = null) {
     const target = items.find((x) => x.id === mediaId);
     if (target) {
       target.tag_ids = Array.isArray(nextTagIds) ? [...nextTagIds] : [];
-      if (Array.isArray(nextTagDetails)) target.tag_details = [...nextTagDetails];
+      if (Array.isArray(nextTagDetails)) {
+        target.tag_details = [...nextTagDetails];
+        target.has_ai_tags = target.tag_details.some((d) => d.source === 'ai');
+        target.ai_tag_count = target.tag_details.filter((d) => d.source === 'ai').length;
+      }
     }
-    if (openFlag && currentItem()?.id === mediaId) syncCurrentTagStrip();
+    if (openFlag && currentItem()?.id === mediaId) {
+      syncCurrentTagStrip();
+      if (drawerOpen) renderDrawerBody();
+    }
   }
 
   function refreshCurrentTags() {
-    if (openFlag) syncCurrentTagStrip();
+    if (openFlag) {
+      syncCurrentTagStrip();
+      if (drawerOpen) renderDrawerBody();
+    }
   }
 
   function removeItemAndAdvance(mediaId) {
@@ -592,9 +942,12 @@ export function createViewer({
   function forceClear() {
     clearActiveMedia();
     clearPreloads();
+    returnFocusEl = null;
     if (openFlag) {
       openFlag = false;
+      drawerOpen = false;
       rootEl.innerHTML = '';
+      rootEl.classList.remove('has-drawer', 'hud-hidden');
       rootEl.classList.add('hidden');
       document.body.style.overflow = '';
     }

@@ -113,7 +113,7 @@ export function initNavHistory({
       if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) return;
       if (state.auth.authenticated) {
         e.preventDefault();
-        performUndo().then((u) => { if (u) toast(`已撤銷：${u.label}`); });
+        performUndo().then((u) => { if (u && u.label) toast(`已復原：${u.label}`); });
       }
     }
   });

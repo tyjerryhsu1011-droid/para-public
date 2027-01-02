@@ -211,7 +211,7 @@ export async function openDuplicatesSubmodal({ useSubmodal = true, onOpenMedia =
                           ${shownTags.length > 0
                             ? shownTags.map((n) => `<span class="dup-tag-chip">${escapeHtml(n)}</span>`).join('')
                               + (extraTags > 0 ? `<span class="dup-tag-chip is-more">+${extraTags}</span>` : '')
-                            : '<span class="dup-tag-none">無標籤</span>'}
+                            : '<span class="dup-tag-none">未加標籤</span>'}
                         </div>
                       </div>
                       <div class="dup-item-acts">

@@ -177,12 +177,13 @@ export function createTriageController({
       applyLocalTagResponse(item, res);
       stats.stripped += 1;
       pushUndo({
-        label: '剝除 AI 標籤',
+        label: '移除 AI 標籤',
         undo: async () => {
           const restored = await api.setMediaTags(item.id, prev.tag_ids, {
             tag_entries: prev.tag_details,
             reviewed_at: prev.reviewed_at,
             update_reviewed: true,
+            apply_logic: false,
           });
           applyLocalTagResponse(item, restored);
           if (openFlag) renderControlsOnly();
@@ -191,12 +192,12 @@ export function createTriageController({
       });
       renderControlsOnly();
       events.emit('tags:changed', { silent: true });
-      toast('已剝除本圖全部 AI 標籤（並加入否決防重貼）', {
-        undoLabel: '撤銷 (Z)',
+      toast('已移除本圖全部 AI 標籤（並加入否決防重貼）', {
+        undoLabel: '復原 (Z)',
         onUndo: () => triggerUndo(),
       });
     } catch (err) {
-      toast(err.detail || '剝除失敗', true);
+      toast(err.detail || '移除 AI 標籤失敗', true);
     }
   }
 
@@ -284,9 +285,9 @@ export function createTriageController({
   async function triggerUndo() {
     const undone = await performUndo();
     if (undone) {
-      toast(`已撤銷：${undone.label || '上一步'}`);
-    } else {
-      toast('目前沒有可撤銷的操作');
+      toast(`已復原：${undone.label || '上一步'}`);
+    } else if (undone === null) {
+      toast('目前沒有可復原的操作');
     }
   }
 
@@ -313,15 +314,15 @@ export function createTriageController({
           <span>本圖標籤</span>
           <div class="tr-mini-acts">
             ${item.has_ai_tags ? `
-              <button type="button" class="tr-mini-btn is-ai" id="tr-confirm-stay" title="全部 AI 標轉人工 (C)">${icon('check', 'is-xs')}<span>全轉人工</span></button>
-              <button type="button" class="tr-mini-btn is-danger" id="tr-strip-ai" title="剝除全部 AI 標 (X)">${icon('broom', 'is-xs')}<span>清 AI</span></button>
+              <button type="button" class="tr-mini-btn is-ai" id="tr-confirm-stay" title="AI 標籤全部正確 (C)">${icon('check', 'is-xs')}<span>AI 標籤正確</span></button>
+              <button type="button" class="tr-mini-btn is-danger" id="tr-strip-ai" title="移除全部 AI 標籤 (X)">${icon('broom', 'is-xs')}<span>移除 AI 標籤</span></button>
             ` : ''}
             <button type="button" class="tr-mini-btn tr-mobile-more-btn" id="tr-more-tags-btn">${icon('search', 'is-xs')}<span>全部 / 新建</span></button>
           </div>
         </div>
         <div class="tr-current-tags">
           ${details.length === 0
-            ? `<span class="tr-tag-empty">目前無標籤 — 從下方點選或搜尋標籤</span>`
+            ? `<span class="tr-tag-empty">目前未加標籤 — 從下方點選或搜尋標籤</span>`
             : details.map((d) => {
                 if (d.source === 'ai') {
                   const pct = d.confidence ? `${Math.round(d.confidence * 100)}%` : '';
@@ -561,11 +562,11 @@ export function createTriageController({
                     <span><kbd>Enter</kbd> / <kbd>Space</kbd> 確認並下一張</span>
                     <span><kbd>→</kbd> / <kbd>J</kbd> 略過下一張</span>
                     <span><kbd>←</kbd> / <kbd>K</kbd> 回上一張</span>
-                    <span><kbd>X</kbd> 剝除本圖全部 AI 標</span>
-                    <span><kbd>C</kbd> AI 標全轉人工（停留）</span>
+                    <span><kbd>X</kbd> 移除本圖全部 AI 標籤</span>
+                    <span><kbd>C</kbd> AI 標籤正確（停留）</span>
                     <span><kbd>/</kbd> 搜尋其他標籤</span>
-                    <span><kbd>E</kbd> 帶入主頁 AI 對話</span>
-                    <span><kbd>Z</kbd> 撤銷上一步</span>
+                    <span><kbd>E</kbd> 帶入 AI 創作</span>
+                    <span><kbd>Z</kbd> 復原上一步</span>
                     <span><kbd>Del</kbd> 進回收區並下一張</span>
                   </div>
                 </div>
@@ -659,7 +660,7 @@ export function createTriageController({
           <div class="tr-done-icon">${icon('checkCircle', 'is-hero')}</div>
           <h2>本輪整理完成！</h2>
           <p class="tr-done-stats">
-            確認人工標籤 <strong>${stats.confirmed}</strong> 張 · 剝除錯標 <strong>${stats.stripped}</strong> 次 · 移入回收區 <strong>${stats.trashed}</strong> 張
+            確認人工標籤 <strong>${stats.confirmed}</strong> 張 · 移除 AI 標籤 <strong>${stats.stripped}</strong> 次 · 移入回收區 <strong>${stats.trashed}</strong> 張
           </p>
           <button type="button" class="btn btn-primary btn-block" id="tr-done-close">返回圖庫</button>
         </div>

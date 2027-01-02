@@ -255,11 +255,11 @@ export async function openTagStudio({
           const res = await api.startWdExtract({ force: false, auto_apply_rules: false });
           wdStatus = res.status || wdStatus;
           wdWasRunning = true;
-          toast('已開始背景萃取');
+          toast('已開始背景分析特徵');
           renderWdHeaderAndProgress(wdStatus);
           ensureWdPolling();
         } catch (err) {
-          toast(err.detail || '無法啟動萃取', true);
+          toast(err.detail || '無法啟動分析特徵', true);
           btn.disabled = false;
         }
         return;
@@ -273,7 +273,7 @@ export async function openTagStudio({
           return;
         }
         const ok = await confirmDanger({
-          title: `套用 ${dry.active_rules_count} 條純碼規則？`,
+          title: `套用 ${dry.active_rules_count} 條依規則分類？`,
           message: `更新 ${dry.updated_media} 張（+${dry.added_links}${dry.removed_links ? ` / −${dry.removed_links}` : ''}）`,
           confirmText: '套用',
         });
@@ -286,7 +286,7 @@ export async function openTagStudio({
         renderList();
         if (detailTab === 'wd') activeWdPanel?.refresh?.();
       } catch (err) {
-        toast(err.detail || '純碼分析失敗', true);
+        toast(err.detail || '依規則分析失敗', true);
       } finally {
         btn.disabled = false;
       }
@@ -323,7 +323,7 @@ export async function openTagStudio({
           </div>
           <div class="ts-header-actions">
             <button type="button" class="btn btn-secondary btn-sm" id="ts-logic-rules-btn">${icon('logicGate')}<span>邏輯門${state.logicRulesCount > 0 ? ` ${state.logicRulesCount}` : ''}</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" id="ts-wd-extract-btn">${icon('bolt')}<span>純碼分析</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="ts-wd-extract-btn">${icon('bolt')}<span>依規則分析</span></button>
             <button type="button" class="btn btn-primary btn-sm" id="ts-new-tag-btn">${icon('plus')}<span>新標籤</span></button>
           </div>
         </div>
@@ -341,9 +341,9 @@ export async function openTagStudio({
               <div class="ts-filter-row" id="ts-filter-row">
                 ${[
                   ['all', `全部 ${counts.all}`],
-                  ['has_wd', `${icon('bolt', 'is-xs')}<span>純碼 ${counts.has_wd}</span>`],
+                  ['has_wd', `${icon('bolt', 'is-xs')}<span>依規則 ${counts.has_wd}</span>`],
                   ['pinned', `${icon('starFilled', 'is-xs')}<span>釘選 ${counts.pinned}</span>`],
-                  ['skip_ai', `免AI ${counts.skip_ai}`],
+                  ['skip_ai', `不用 AI ${counts.skip_ai}`],
                   ['empty', `空標籤 ${counts.empty}`],
                 ].map(([k, lbl]) => `
                   <button type="button" class="ts-filter-chip ${filterMode === k ? 'active' : ''}" data-ts-filter="${k}">${lbl}</button>

@@ -34,12 +34,17 @@ export function createGalleryView({
   openTagSearchSheet,
   openBatchTagsSheet,
   openTriage,
+  onNavigateHome,
   scheduleHistorySync,
 }) {
   let galleryRequestSeq = 0;
   let masonrySentinelObserver = null;
   let masonryResizeTimer = null;
   let batchQuickBusy = false;
+
+  // 以 Map + 差量 Set 加速大量圖片多選同步（避免全選 5,000 張時全量掃描 DOM）
+  const tileElMap = new Map();
+  const renderedSelectedIds = new Set();
 
   const masonryState = {
     gen: 0,
@@ -135,11 +140,49 @@ export function createGalleryView({
       renderBottomBar();
       renderMasonry();
       if (preserveScroll && savedScrollY > 0) {
+        const need = savedScrollY + window.innerHeight;
+        while (
+          masonryState.renderedCount < state.items.length
+          && document.documentElement.scrollHeight < need
+        ) {
+          appendMasonryChunk();
+        }
         requestAnimationFrame(() => window.scrollTo(0, savedScrollY));
       }
     } catch (err) {
       if (reqId !== galleryRequestSeq) return;
-      if (err.status !== 401) toast(err.detail || '載入項目失敗', true);
+      if (err.status === 401) return;
+      const reason = err?.detail || '無法讀取媒體清單，請稍後再試';
+      if (state.items.length > 0) {
+        toast(reason, true);
+        return;
+      }
+      dom.content.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-icon">${ICONS.warn}</div>
+          <h3>圖片清單載入失敗</h3>
+          <p>${escapeHtml(reason)}</p>
+          <div class="empty-actions">
+            <button type="button" class="btn btn-primary" id="gal-retry">再試一次</button>
+            ${onNavigateHome ? '<button type="button" class="btn btn-secondary" id="gal-back-home">回標籤牆</button>' : ''}
+          </div>
+        </div>
+      `;
+      dom.content.querySelector('#gal-retry')?.addEventListener('click', () => {
+        dom.content.innerHTML = '<div class="loading-hint">載入中…</div>';
+        loadGallery();
+      });
+      dom.content.querySelector('#gal-back-home')?.addEventListener('click', () => onNavigateHome?.());
+    }
+  }
+
+  function applyTileSelectedState(tile, isSel) {
+    if (!tile) return;
+    tile.classList.toggle('selected', isSel);
+    const chk = tile.querySelector('.select-check');
+    if (chk) {
+      chk.innerHTML = isSel ? ICONS.check : '';
+      chk.setAttribute('aria-pressed', isSel ? 'true' : 'false');
     }
   }
 
@@ -147,12 +190,30 @@ export function createGalleryView({
     const masonryEl = dom.content.querySelector('.masonry, .untagged-grid');
     if (!masonryEl) return;
     masonryEl.classList.toggle('select-mode', state.selectMode);
-    masonryEl.querySelectorAll('.media-tile').forEach((tile) => {
-      const isSel = state.selectMode && state.selectedIds.has(tile.dataset.mediaId);
-      tile.classList.toggle('selected', isSel);
-      const chk = tile.querySelector('.select-check');
-      if (chk) chk.innerHTML = isSel ? ICONS.check : '';
-    });
+
+    if (!state.selectMode) {
+      for (const id of renderedSelectedIds) {
+        applyTileSelectedState(tileElMap.get(id), false);
+      }
+      renderedSelectedIds.clear();
+      return;
+    }
+
+    for (const id of [...renderedSelectedIds]) {
+      if (!state.selectedIds.has(id)) {
+        applyTileSelectedState(tileElMap.get(id), false);
+        renderedSelectedIds.delete(id);
+      }
+    }
+    for (const id of state.selectedIds) {
+      if (!renderedSelectedIds.has(id)) {
+        const tile = tileElMap.get(id);
+        if (tile) {
+          applyTileSelectedState(tile, true);
+          renderedSelectedIds.add(id);
+        }
+      }
+    }
   }
 
   function enterSelectMode() {
@@ -213,11 +274,23 @@ export function createGalleryView({
   function updateBatchControls() {
     const count = state.selectedIds.size;
     const countEl = dom.bottomBar.querySelector('#bb-batch-count');
-    if (countEl) countEl.textContent = `已選 ${count} 項`;
+    if (countEl) countEl.textContent = `已選 ${count} 張`;
     ['#bb-batch-tags', '#bb-batch-strip-ai', '#bb-batch-confirm', '#bb-batch-ai', '#bb-batch-delete', '#bb-qtag-more'].forEach((sel) => {
       const el = dom.bottomBar.querySelector(sel);
       if (el) el.disabled = count === 0;
     });
+    const aiSelectedCount = state.items.filter((it) => state.selectedIds.has(it.id) && it.has_ai_tags).length;
+    const stripBtn = dom.bottomBar.querySelector('#bb-batch-strip-ai');
+    if (stripBtn) {
+      stripBtn.disabled = count === 0 || aiSelectedCount === 0;
+      const lbl = stripBtn.querySelector('.btn-lbl');
+      if (lbl) lbl.textContent = aiSelectedCount > 0 ? `移除 AI 標籤 (${aiSelectedCount})` : '移除 AI 標籤';
+    }
+    const confirmBtn = dom.bottomBar.querySelector('#bb-batch-confirm');
+    if (confirmBtn) {
+      const lbl = confirmBtn.querySelector('.btn-lbl');
+      if (lbl) lbl.textContent = aiSelectedCount > 0 ? `AI 標籤正確 (${aiSelectedCount})` : 'AI 標籤正確';
+    }
     dom.bottomBar.querySelectorAll('[data-qtag-id]').forEach((el) => {
       el.disabled = count === 0 || batchQuickBusy;
     });
@@ -235,7 +308,7 @@ export function createGalleryView({
     }
     const contentTags = getTagDetailsWithNames(item).filter((d) => !d.is_format_tag);
     if (contentTags.length === 0) {
-      strip.innerHTML = '<span class="tile-tag-mini is-empty">無標</span>';
+      strip.innerHTML = '<span class="tile-tag-mini is-empty">未加標籤</span>';
     } else {
       const head = contentTags.slice(0, 2);
       const rest = contentTags.length - head.length;
@@ -314,6 +387,7 @@ export function createGalleryView({
         id: x.id,
         tag_ids: [...(x.tag_ids || [])],
         tag_details: (x.tag_details || []).map((d) => ({ ...d })),
+        reviewed_at: x.reviewed_at ?? null,
       }));
   }
 
@@ -322,12 +396,23 @@ export function createGalleryView({
     for (const s of snaps) {
       const r = await api.setMediaTags(s.id, s.tag_ids, {
         tag_entries: s.tag_details,
+        reviewed_at: s.reviewed_at ?? null,
+        update_reviewed: true,
         apply_logic: false,
       });
-      restoredMap[s.id] = { tag_ids: r.tag_ids, tag_details: r.tag_details };
+      restoredMap[s.id] = {
+        tag_ids: r.tag_ids,
+        tag_details: r.tag_details,
+        reviewed_at: r.reviewed_at ?? s.reviewed_at ?? null,
+      };
     }
     events.emit('tags:changed', { silent: true });
-    if (state.query.untagged) {
+    if (
+      state.query.untagged
+      || state.query.aiFilter === 'ai_pending'
+      || state.query.aiFilter === 'ai_pending_in_tag'
+      || state.query.aiFilter === 'unreviewed'
+    ) {
       loadGallery({ preserveScroll: true });
     } else {
       applyServerItemTagsMap(restoredMap);
@@ -398,7 +483,10 @@ export function createGalleryView({
     state.items = state.items.filter((x) => !removeSet.has(x.id));
     for (const id of removeSet) {
       state.selectedIds.delete(id);
-      dom.content.querySelector(`.media-tile[data-media-id="${CSS.escape(id)}"]`)?.remove();
+      renderedSelectedIds.delete(id);
+      const tile = tileElMap.get(id) || dom.content.querySelector(`.media-tile[data-media-id="${CSS.escape(id)}"]`);
+      tile?.remove();
+      tileElMap.delete(id);
     }
     // 重新對齊剩餘 tile 的 dataset.idx
     const indexMap = new Map(state.items.map((it, i) => [it.id, i]));
@@ -406,11 +494,21 @@ export function createGalleryView({
       const idx = indexMap.get(tile.dataset.mediaId);
       if (idx !== undefined) tile.dataset.idx = String(idx);
     });
+    // 同步已渲染張數並重掛 sentinel，避免刪除後跳過後續圖片
+    masonryState.renderedCount = dom.content.querySelectorAll('.media-tile').length;
+    if (masonryState.renderedCount < state.items.length) {
+      masonryState.sentinelEl?.classList.remove('hidden');
+      if (masonrySentinelObserver && masonryState.sentinelEl) {
+        masonrySentinelObserver.unobserve(masonryState.sentinelEl);
+        masonrySentinelObserver.observe(masonryState.sentinelEl);
+      }
+    }
     renderTopbar();
     if (state.items.length === 0) {
       if (state.selectMode) {
         state.selectMode = false;
         state.selectedIds.clear();
+        renderedSelectedIds.clear();
         renderBottomBar();
       }
       renderMasonry();
@@ -425,7 +523,10 @@ export function createGalleryView({
     tile.className = `media-tile${selected ? ' selected' : ''}`;
     tile.dataset.mediaId = item.id;
     tile.dataset.idx = String(idx);
-    // 無標籤規整長方格由 CSS 控制固定 3:4，避免 inline style 蓋過
+    tile.tabIndex = 0;
+    tile.setAttribute('role', 'button');
+    tile.setAttribute('aria-label', item.kind === 'video' ? `開啟影片 ${idx + 1}` : `開啟圖片 ${idx + 1}`);
+    // 未加標籤規整長方格由 CSS 控制固定 3:4，避免 inline style 蓋過
     if (!isFixedGrid) {
       const aspect = (item.width > 0 && item.height > 0)
         ? `${item.width} / ${item.height}`
@@ -467,10 +568,16 @@ export function createGalleryView({
 
     renderTileTagStrip(tile, item);
 
-    const chk = document.createElement('span');
+    const chk = document.createElement('button');
+    chk.type = 'button';
     chk.className = 'select-check';
+    chk.setAttribute('aria-label', '勾選此項目');
+    chk.setAttribute('aria-pressed', selected ? 'true' : 'false');
     if (selected) chk.innerHTML = ICONS.check;
     tile.appendChild(chk);
+
+    tileElMap.set(item.id, tile);
+    if (selected) renderedSelectedIds.add(item.id);
 
     return { tile, img };
   }
@@ -537,6 +644,8 @@ export function createGalleryView({
   function renderMasonry() {
     const gen = resetViewMediaPipeline();
     if (masonrySentinelObserver) { masonrySentinelObserver.disconnect(); masonrySentinelObserver = null; }
+    tileElMap.clear();
+    renderedSelectedIds.clear();
 
     if (state.items.length === 0) {
       const hasAiFilter = state.query.aiFilter && state.query.aiFilter !== 'all';
@@ -633,8 +742,10 @@ export function createGalleryView({
       if (!tile) return;
       const id = tile.dataset.mediaId;
       const idx = Number(tile.dataset.idx);
+      const clickedCheck = Boolean(e.target.closest('.select-check'));
 
-      if (!state.selectMode && (e.ctrlKey || e.metaKey)) {
+      // 懸停點勾選框或按住 Ctrl/Cmd 直接進入多選模式
+      if (!state.selectMode && (clickedCheck || e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         state.selectMode = true;
         state.selectedIds.add(id);
@@ -652,12 +763,28 @@ export function createGalleryView({
           if (state.selectedIds.has(id)) state.selectedIds.delete(id);
           else state.selectedIds.add(id);
           state.lastSelectedIdx = idx;
-          const isSel = state.selectedIds.has(id);
-          tile.classList.toggle('selected', isSel);
-          const chk = tile.querySelector('.select-check');
-          if (chk) chk.innerHTML = isSel ? ICONS.check : '';
+          syncSelectionUi();
           updateBatchControls();
         }
+      } else {
+        openViewerAt(idx);
+      }
+    });
+
+    masonryEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest('.select-check')) return;
+      const tile = e.target.closest('.media-tile');
+      if (!tile) return;
+      e.preventDefault();
+      const id = tile.dataset.mediaId;
+      const idx = Number(tile.dataset.idx);
+      if (state.selectMode) {
+        if (state.selectedIds.has(id)) state.selectedIds.delete(id);
+        else state.selectedIds.add(id);
+        state.lastSelectedIdx = idx;
+        syncSelectionUi();
+        updateBatchControls();
       } else {
         openViewerAt(idx);
       }
@@ -678,45 +805,77 @@ export function createGalleryView({
     if (ids.length === 0) return;
     const singleTag = getSingleContextTag();
     const inRealTag = singleTag && singleTag.id !== '__untagged__';
+    const selectedItems = state.items.filter((x) => state.selectedIds.has(x.id));
+    const affectedItems = inRealTag
+      ? selectedItems.filter((x) => (x.tag_details || []).some((d) => d.tag_id === singleTag.id && d.source === 'ai'))
+      : selectedItems.filter((x) => x.has_ai_tags);
+
+    if (affectedItems.length === 0) {
+      toast(inRealTag ? `所選項目中沒有「${singleTag.name}」的 AI 標籤` : '所選項目中沒有 AI 標籤');
+      return;
+    }
+
     let stripOnlyCurrentTag = false;
     if (inRealTag) {
       stripOnlyCurrentTag = await confirmDanger({
-        title: `剝除所選 ${ids.length} 項的 AI 標籤`,
-        message: `點「僅拔除『${singleTag.name}』的 AI 標」只清本標籤；取消則不動作。（若要全拔請到全部圖影或 Triage 模式）`,
-        confirmText: `僅拔除「${singleTag.name}」的 AI 標`,
+        title: `移除所選 ${affectedItems.length} 張的 AI 標籤`,
+        message: `僅移除「${singleTag.name}」的 AI 標籤並加入否決名單，完成後可按復原還原。`,
+        confirmText: `移除「${singleTag.name}」的 AI 標籤`,
       });
       if (!stripOnlyCurrentTag) return;
     }
 
+    const affectedIds = affectedItems.map((x) => x.id);
+    const prevSnaps = snapshotItemsForUndo(affectedIds);
+
     try {
       await api.batchUpdateMediaTags({
-        media_ids: ids,
+        media_ids: affectedIds,
         strip_all_ai: !stripOnlyCurrentTag,
         strip_ai_tag_ids: stripOnlyCurrentTag ? [singleTag.id] : [],
       });
-      toast(`已剝除 ${ids.length} 項的 AI 錯標（並加入否決防重貼）`);
+      if (prevSnaps.length > 0) {
+        pushUndo({
+          label: `移除 ${affectedIds.length} 張的 AI 標籤`,
+          undo: () => restoreItemsSnapshots(prevSnaps),
+        });
+      }
+      toast(`已移除 ${affectedIds.length} 張的 AI 標籤（並加入否決防重貼）`, {
+        undoLabel: '復原',
+        onUndo: () => performUndo(),
+      });
       exitSelectMode();
       events.emit('tags:changed', { silent: true });
       if (state.query.aiFilter === 'ai_pending' || state.query.aiFilter === 'ai_pending_in_tag' || stripOnlyCurrentTag) {
-        removeTilesInPlace(ids);
+        removeTilesInPlace(affectedIds);
       } else {
         loadGallery({ preserveScroll: true });
       }
     } catch (err) {
-      toast(err.detail || '剝除失敗', true);
+      toast(err.detail || '移除 AI 標籤失敗', true);
     }
   }
 
   async function batchConfirmSelected() {
     const ids = [...state.selectedIds];
     if (ids.length === 0) return;
+    const prevSnaps = snapshotItemsForUndo(ids);
     try {
       await api.batchUpdateMediaTags({
         media_ids: ids,
         confirm_all_ai: true,
         mark_reviewed: true,
       });
-      toast(`已將 ${ids.length} 項標記為人工已審核`);
+      if (prevSnaps.length > 0) {
+        pushUndo({
+          label: `確認 ${ids.length} 張標籤`,
+          undo: () => restoreItemsSnapshots(prevSnaps),
+        });
+      }
+      toast(`已將 ${ids.length} 張標記為 AI 標籤正確`, {
+        undoLabel: '復原',
+        onUndo: () => performUndo(),
+      });
       exitSelectMode();
       events.emit('tags:changed', { silent: true });
       if (state.query.aiFilter === 'ai_pending' || state.query.aiFilter === 'ai_pending_in_tag' || state.query.aiFilter === 'unreviewed') {

@@ -30,13 +30,13 @@ export function renderWdHeaderAndProgress(wdStatus) {
     btn.classList.toggle('is-running', running);
     if (running) {
       btn.disabled = false;
-      btn.innerHTML = `<span class="ai-bg-dot"></span><span>停止萃取</span>`;
+      btn.innerHTML = `<span class="ai-bg-dot"></span><span>停止分析</span>`;
     } else if (unscanned > 0) {
       btn.disabled = !wdStatus?.wd_ready;
-      btn.innerHTML = `${icon('bolt')}<span>萃取(${unscanned})</span>`;
+      btn.innerHTML = `${icon('bolt')}<span>分析特徵(${unscanned})</span>`;
     } else {
       btn.disabled = !(ruledCount > 0 && scanned > 0);
-      btn.innerHTML = `${icon('bolt')}<span>純碼分析</span>`;
+      btn.innerHTML = `${icon('bolt')}<span>依規則分析</span>`;
     }
   }
 
@@ -55,8 +55,8 @@ export function renderWdHeaderAndProgress(wdStatus) {
   bar.innerHTML = `
     <div class="ts-wd-prog-line">
       <span class="ts-wd-prog-text">${running
-        ? `萃取中 ${escapeHtml(wdStatus.current_label || `${wdStatus.current || 0}/${wdStatus.total || 0}`)}`
-        : `已萃取 ${scanned}/${total}`}</span>
+        ? `分析特徵中 ${escapeHtml(wdStatus.current_label || `${wdStatus.current || 0}/${wdStatus.total || 0}`)}`
+        : `已分析特徵 ${scanned}/${total}`}</span>
       <span class="ts-wd-prog-pct">${pct}%</span>
     </div>
     <div class="ai-progress-track"><div class="ai-progress-fill is-wd" style="width:${pct}%"></div></div>
@@ -119,10 +119,10 @@ export function renderStudioList({
     const isSelected = t.id === activeTagId;
     const wdCompact = formatWdRuleCompact(t.wd_rule);
     const wdBadge = !t.is_format_tag && !t.ai_skip_media && wdCompact
-      ? `<span class="ts-badge is-wd">${icon('bolt', 'is-xs')}<span>純碼 ${escapeHtml(wdCompact)}</span></span>`
+      ? `<span class="ts-badge is-wd">${icon('bolt', 'is-xs')}<span>依規則 ${escapeHtml(wdCompact)}</span></span>`
       : '';
     const fmtBadge = t.is_format_tag ? '<span class="ts-badge is-fmt">系統</span>' : '';
-    const skipBadge = !t.is_format_tag && t.ai_skip_media ? '<span class="ts-badge is-skip">免AI</span>' : '';
+    const skipBadge = !t.is_format_tag && t.ai_skip_media ? '<span class="ts-badge is-skip">不用 AI</span>' : '';
     const aiBadge = (t.ai_count || 0) > 0
       ? `<span class="ts-badge is-ai">${icon('ai', 'is-xs')}<span>AI ${t.ai_count}</span></span>`
       : '';

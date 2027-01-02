@@ -85,7 +85,7 @@ export function createHomeView({
             </div>
             <div class="inbox-meta">
               <div class="inbox-title">
-                <span>無標籤</span>
+                <span>未加標籤</span>
                 <span class="inbox-pill">${untagged.count || 0}</span>
               </div>
             </div>
@@ -134,7 +134,7 @@ export function createHomeView({
         const fx = Number.isFinite(Number(col.focal_x)) ? Number(col.focal_x) : 50;
         const fy = Number.isFinite(Number(col.focal_y)) ? Number(col.focal_y) : 50;
         return `
-          <article class="cat-card is-collection" data-col-id="${escapeHtml(col.id)}">
+          <article class="cat-card is-collection" data-col-id="${escapeHtml(col.id)}" tabindex="0" role="button" aria-label="開啟集合 ${escapeHtml(col.name)}（${col.count || 0} 項）">
             ${col.cover_url
               ? `<img class="cat-cover" data-private="1" data-src="${escapeHtml(col.cover_url)}" alt="" decoding="async" style="object-position:${fx}% ${fy}%">`
               : `<div class="cat-placeholder"><span style="width:28px;height:28px;display:inline-flex">${ICONS.layers}</span></div>`
@@ -142,7 +142,7 @@ export function createHomeView({
             <div class="cat-scrim">
               <div class="cat-name"><span class="cat-col-ico">${icon('layers', 'is-xs')}</span>${escapeHtml(col.name)}</div>
               <div class="cat-count">
-                <span>${col.count || 0} 項</span>
+                <span>${col.count || 0} 張</span>
                 <span class="cat-ai-badge is-col">${col.sort_mode === 'hot' ? icon('flame', 'is-xs') : ''}<span>集合</span></span>
               </div>
             </div>
@@ -154,7 +154,7 @@ export function createHomeView({
       }).join('');
 
       const tagCardsHtml = state.tags.map((tag) => `
-        <article class="cat-card" data-tag-id="${escapeHtml(tag.id)}">
+        <article class="cat-card" data-tag-id="${escapeHtml(tag.id)}" tabindex="0" role="button" aria-label="開啟標籤 ${escapeHtml(tag.name)}（${tag.count} 張）">
           ${tag.cover_url
             ? `<img class="cat-cover" data-private="1" data-src="${escapeHtml(tag.cover_url)}" alt="" decoding="async" style="object-position:${tag.focal_x}% ${tag.focal_y}%">`
             : `<div class="cat-placeholder"><span style="width:28px;height:28px;display:inline-flex">${ICONS.tag}</span></div>`
@@ -162,8 +162,8 @@ export function createHomeView({
           <div class="cat-scrim">
             <div class="cat-name">${tag.pinned ? `<span class="cat-pin-star">${icon('starFilled', 'is-xs')}</span>` : ''}${escapeHtml(tag.name)}</div>
             <div class="cat-count">
-              <span>${tag.count} 項</span>
-              ${tag.ai_skip_media ? `<span class="cat-ai-badge is-skip">免AI</span>` : ''}
+              <span>${tag.count} 張</span>
+              ${tag.ai_skip_media ? `<span class="cat-ai-badge is-skip">不用 AI</span>` : ''}
               ${tag.ai_count > 0 ? `<span class="cat-ai-badge is-pending">${icon('ai', 'is-xs')}<span>${tag.ai_count}</span></span>` : ''}
               ${!tag.ai_skip_media && tag.has_prompt ? `<span class="cat-ai-badge">規則</span>` : ''}
             </div>
@@ -231,9 +231,7 @@ export function createHomeView({
         },
         { ignoreSelector: '.cat-menu-btn' },
       );
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('.cat-menu-btn')) return;
-        if (consumeHold()) return;
+      const openCol = () => {
         const col = getCol();
         if (!col) return;
         openGallery({
@@ -241,10 +239,27 @@ export function createHomeView({
           tagIds: col.tag_ids || [],
           excludeTags: col.exclude_tag_ids || [],
           match: col.match_mode || 'all',
-          sort: col.sort_mode || 'hot',
+          sort: col.sort_mode || 'newest',
           typeFilter: col.type_filter || 'all',
           collectionName: col.name,
         });
+      };
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('.cat-menu-btn')) return;
+        if (consumeHold()) return;
+        openCol();
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.target.closest('.cat-menu-btn')) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openCol();
+        }
+      });
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const col = getCol();
+        if (col) openCollectionActionsSheet(col);
       });
     });
 
@@ -263,10 +278,25 @@ export function createHomeView({
         () => openTagStudio({ initialTagId: tagId }),
         { ignoreSelector: '.cat-menu-btn' },
       );
+      const openTag = () => {
+        openGallery({ untagged: false, tagIds: [tagId], match: 'all', aiFilter: 'all' });
+      };
       card.addEventListener('click', (e) => {
         if (e.target.closest('.cat-menu-btn')) return;
         if (consumeHold()) return;
-        openGallery({ untagged: false, tagIds: [tagId], match: 'all', aiFilter: 'all' });
+        openTag();
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.target.closest('.cat-menu-btn')) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openTag();
+        }
+      });
+      card.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const tag = findTagById(tagId);
+        if (tag) openTagActionsSheet(tag);
       });
     });
 
@@ -384,7 +414,7 @@ export function createHomeView({
         tagIds: [tag.id],
         aiFilter: 'ai_pending_in_tag',
         sort: 'ai_low_conf',
-        label: `抓錯標：${tag.name}`,
+        label: `檢查 AI 標籤：${tag.name}`,
       });
     });
     dom.modalRoot.querySelector('#ta-cover')?.addEventListener('click', () => {

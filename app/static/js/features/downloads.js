@@ -60,7 +60,7 @@ export function getDownloadBadgeHtml() {
 
 export function updateDownloadBadges() {
   const html = getDownloadBadgeHtml();
-  for (const root of [dom.topbar, dom.bottomBar]) {
+  for (const root of [dom.sideRail, dom.topbar, dom.bottomBar]) {
     root?.querySelectorAll('[data-dl-badge-slot]').forEach((slot) => {
       slot.innerHTML = html;
     });
@@ -261,7 +261,7 @@ function openJobTagsSubmodal(job) {
 
   const hintEl = dom.submodalRoot.querySelector('#jt-hint');
   const updateHint = () => {
-    hintEl.textContent = selectedIds.size === 0 ? '未勾選標籤將歸入「無標籤」' : `已勾選 ${selectedIds.size} 個標籤`;
+    hintEl.textContent = selectedIds.size === 0 ? '未勾選標籤將歸入「未加標籤」' : `已勾選 ${selectedIds.size} 個標籤`;
   };
   mountTagChipPicker({
     container: dom.submodalRoot.querySelector('#jt-picker-host'),
@@ -327,7 +327,7 @@ function renderDownloadsList() {
   const rowsHtml = dlView.items.map((job) => {
     const st = statusMeta(job);
     const targetLabel = job.target_label
-      || (Array.isArray(job.target_tag_names) && job.target_tag_names.length > 0 ? job.target_tag_names.join(' · ') : '無標籤');
+      || (Array.isArray(job.target_tag_names) && job.target_tag_names.length > 0 ? job.target_tag_names.join(' · ') : '未加標籤');
     const canEditTags = job.status === 'queued' || job.status === 'downloading' || job.status === 'error';
     const mediaIds = Array.isArray(job.saved_media_ids) ? job.saved_media_ids : [];
     const hasMedia = job.status === 'done' && mediaIds.length > 0 && typeof dlView.onOpenMedia === 'function';
@@ -500,7 +500,7 @@ export function renderClipboardBar({ onPickTags } = {}) {
         <span class="clip-label">剪貼簿：</span><span class="clip-url">${escapeHtml(formatClipPreview(url))}</span>
       </div>
       <div class="clip-actions">
-        <button type="button" class="clip-action-btn clip-action-primary" id="clip-quick-dl">無標籤下載</button>
+        <button type="button" class="clip-action-btn clip-action-primary" id="clip-quick-dl">未加標籤下載</button>
         <button type="button" class="clip-action-btn" id="clip-pick-tags">加標籤下載</button>
         <button type="button" class="clip-dismiss-btn" id="clip-dismiss" aria-label="關閉">${ICONS.close}</button>
       </div>
@@ -516,12 +516,12 @@ export function renderClipboardBar({ onPickTags } = {}) {
       state.dismissedClipUrls.add(url);
       state.clipUrl = '';
       renderClipboardBar({ onPickTags });
-      toast('已加入無標籤下載佇列');
+      toast('已加入未加標籤下載佇列');
       syncDownloadStatusQuietly(true);
     } catch (err) {
       toast(err.detail || '無法加入下載佇列', true);
       btn.disabled = false;
-      btn.textContent = '無標籤下載';
+      btn.textContent = '未加標籤下載';
     }
   });
   dom.clipBar.querySelector('#clip-pick-tags')?.addEventListener('click', () => onPickTags?.(url));

@@ -53,7 +53,7 @@ export async function openTrashSubmodal() {
               <img data-private="1" data-src="${escapeHtml(it.thumb_url)}" alt="" decoding="async">
             </div>
             <div class="trash-info">
-              <div style="color:var(--text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(it.original_tags_label || '無標籤')}</div>
+              <div style="color:var(--text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(it.original_tags_label || '未加標籤')}</div>
               <div>剩餘 ${it.days_left} 天</div>
             </div>
             <div class="trash-actions">

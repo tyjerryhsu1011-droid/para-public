@@ -6,7 +6,11 @@ import { closeAllModals } from '../../core/modal_manager.js';
 import { state } from '../../core/store.js';
 import { ensureThumbPipeline, observeThumbImages, purgeThumbBlobCache } from '../../core/thumb_cache.js';
 import { clearUndoStack } from '../../core/undo_stack.js';
+import { clearAddSheetDraft } from '../add_sheet.js';
 import { renderClipboardBar, stopDownloadPolling } from '../downloads.js';
+
+// 影片播放保活上限（30 分鐘），避免循環播放導致手機永遠不上鎖
+const VIDEO_KEEPALIVE_MAX_MS = 30 * 60 * 1000;
 
 export function createPrivacyLockController({
   onClearViews,
@@ -19,9 +23,20 @@ export function createPrivacyLockController({
   onRenderAuth,
 }) {
   let idleCheckTimer = null;
+  let lastHumanActiveAt = Date.now();
 
   function bumpActivity() {
-    state.lastActiveAt = Date.now();
+    const now = Date.now();
+    state.lastActiveAt = now;
+    lastHumanActiveAt = now;
+  }
+
+  function hasActivelyPlayingVideo() {
+    const videos = document.querySelectorAll('video');
+    for (const v of videos) {
+      if (!v.paused && !v.ended && v.readyState >= 2) return true;
+    }
+    return false;
   }
 
   ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach((evt) => {
@@ -40,6 +55,7 @@ export function createPrivacyLockController({
     onClearViews?.();
     purgeThumbBlobCache();
     clearUndoStack();
+    clearAddSheetDraft();
     document.querySelectorAll('video').forEach((v) => {
       try { v.pause(); v.removeAttribute('src'); v.load(); } catch { /* 忽略 */ }
     });
@@ -74,6 +90,7 @@ export function createPrivacyLockController({
     renderClipboardBar();
     dom.content.innerHTML = '';
     dom.bottomBar.innerHTML = '';
+    if (dom.sideRail) dom.sideRail.innerHTML = '';
     dom.appRoot.classList.add('hidden');
     onSyncHistory?.();
 
@@ -96,8 +113,14 @@ export function createPrivacyLockController({
     if (idleCheckTimer) clearInterval(idleCheckTimer);
     idleCheckTimer = setInterval(() => {
       if (!state.auth.authenticated || window.__paraSuppressAutoLock || isManualLockOnlyMode()) return;
+      const now = Date.now();
+      // 影片播放中視為使用中，但超過單次保活上限後仍回到正常上鎖倒數
+      if (hasActivelyPlayingVideo() && (now - lastHumanActiveAt) < VIDEO_KEEPALIVE_MAX_MS) {
+        state.lastActiveAt = now;
+        return;
+      }
       const ttlMs = Math.max(30, Number(state.auth.idle_lock_seconds) || 300) * 1000;
-      if (Date.now() - state.lastActiveAt >= ttlMs) {
+      if (now - state.lastActiveAt >= ttlMs) {
         showShield();
         lockLocally({ notifyServer: true, useBeacon: false });
         requestAnimationFrame(() => hideShield());

@@ -1,14 +1,20 @@
-// 頂部導覽列、底部拇指 Dock、預覽霧化切換與 WD 分析狀態控制
+// 雙端外殼：電腦版 X 風格窄版純圖示左側 Rail（>=960px）＋手機版固定 5 顆純圖示底列（<960px）＋極簡頂列與批次工作台
 
 import { api, escapeHtml } from '../../api.js';
 import { dom } from '../../core/dom.js';
-import { getGalleryTitle, state } from '../../core/store.js';
+import { closeModal, openModal } from '../../core/modal_manager.js';
+import { getGalleryTitle, getUntaggedFallback, state } from '../../core/store.js';
 import { refreshAllVisibleThumbsForModeChange } from '../../core/thumb_cache.js';
 import { icon, ICONS } from '../../ui/icons.js';
 import { toast } from '../../ui/toast.js';
 import { getDownloadBadgeHtml } from '../downloads.js';
 
 export function createTopbarDock({
+  onOpenHome,
+  onOpenAllMedia,
+  onOpenUntagged,
+  onOpenAiPending,
+  onOpenAiPendingTriage,
   onOpenStudio,
   onOpenAiCenter,
   onOpenAdd,
@@ -53,10 +59,33 @@ export function createTopbarDock({
     btn.classList.toggle('has-ai-running', Boolean(isStreaming));
   }
 
+  function hasActiveFilterState() {
+    if (state.view !== 'gallery') return false;
+    const isUntagged = Boolean(state.query.untagged);
+    const wdTagCount = (state.query.wdTags || []).length;
+    return (
+      (!isUntagged && state.query.tagIds.length >= 2)
+      || wdTagCount > 0
+      || state.sort !== 'newest'
+      || state.typeFilter !== 'all'
+      || (state.query.aiFilter && state.query.aiFilter !== 'all')
+    );
+  }
+
+  function getActiveNavSection() {
+    if (state.view === 'home') return 'home';
+    if (state.query.untagged) return 'untagged';
+    const hasNoTags = state.query.tagIds.length === 0 && (state.query.wdTags || []).length === 0;
+    if (hasNoTags && state.query.aiFilter === 'ai_pending') return 'ai_pending';
+    if (hasNoTags && (!state.query.aiFilter || state.query.aiFilter === 'all')) return 'all';
+    return 'gallery';
+  }
+
   function syncWdAnalyzeIndicators() {
-    applyDotToButton(dom.bottomBar?.querySelector('#bb-analyze-untagged-btn'), wdAnalyzeRunning, wdAnalyzeRunning);
+    applyDotToButton(dom.topbar?.querySelector('#tb-analyze-untagged-btn'), wdAnalyzeRunning, wdAnalyzeRunning);
     const aiRunning = wdAnalyzeRunning || Boolean(state.aiStatus?.running);
     applyDotToButton(dom.topbar?.querySelector('#tb-ai-center-btn'), aiRunning, aiRunning);
+    applyDotToButton(dom.sideRail?.querySelector('#rail-ai-pending'), aiRunning, aiRunning);
   }
 
   function stopWdAnalyzePolling() {
@@ -102,7 +131,7 @@ export function createTopbarDock({
       await onSyncTagsMeta?.();
       onRefreshCurrentView?.();
     } catch (err) {
-      toast(err?.detail || '分析失敗', true);
+      toast(err?.detail || '分析特徵失敗', true);
     }
   }
 
@@ -121,10 +150,11 @@ export function createTopbarDock({
     const info = getAiBadgeInfo?.();
     if (!info) return;
     const { gen, studio, anyStreaming } = info;
-    applyDotToButton(dom.topbar?.querySelector('#tb-ai-chat-btn'), anyStreaming || Boolean(gen?.hasContent), anyStreaming);
-    applyDotToButton(dom.bottomBar?.querySelector('#bb-ai-chat-btn'), anyStreaming || Boolean(gen?.hasContent), anyStreaming);
+    const chatActive = anyStreaming || Boolean(gen?.hasContent);
+    applyDotToButton(dom.topbar?.querySelector('#tb-ai-chat-btn'), chatActive, anyStreaming);
+    applyDotToButton(dom.sideRail?.querySelector('#rail-ai-chat'), chatActive, anyStreaming);
     const studioDot = Boolean(studio?.streaming || studio?.hasContent);
-    applyDotToButton(dom.bottomBar?.querySelector('#bb-tag-studio-btn'), studioDot, Boolean(studio?.streaming));
+    applyDotToButton(dom.sideRail?.querySelector('#rail-studio'), studioDot, Boolean(studio?.streaming));
   }
 
   function updateAppRootClasses() {
@@ -134,43 +164,209 @@ export function createTopbarDock({
     dom.appRoot.classList.toggle('is-preview-blur', state.thumbPreviewMode !== 'clear');
   }
 
+  function formatCompactCount(n) {
+    const num = Number(n) || 0;
+    if (num <= 0) return '';
+    return num > 99 ? '99+' : String(num);
+  }
+
+  function renderSideRail() {
+    if (!dom.sideRail) return;
+    const active = getActiveNavSection();
+    const untaggedCount = getUntaggedFallback().count || 0;
+    const aiPending = state.aiPendingReviewCount || 0;
+    const badgeHtml = getDownloadBadgeHtml();
+    const filterActive = hasActiveFilterState();
+
+    dom.sideRail.innerHTML = `
+      <div class="rail-inner">
+        <button type="button" class="rail-brand-btn" id="rail-logo" aria-label="回標籤牆" title="Para · 標籤牆">
+          <img class="brand-icon" src="/icons/icon-192.png" alt="">
+        </button>
+
+        <div class="rail-group">
+          <button type="button" class="rail-btn ${active === 'home' ? 'is-active' : ''}" id="rail-home" aria-label="標籤牆" title="標籤牆">
+            ${ICONS.grid}
+          </button>
+          <button type="button" class="rail-btn ${active === 'all' ? 'is-active' : ''}" id="rail-all" aria-label="全部圖影" title="全部圖影 (${state.totalCount})">
+            ${ICONS.image}
+          </button>
+          <button type="button" class="rail-btn ${active === 'untagged' ? 'is-active' : ''}" id="rail-untagged" aria-label="未加標籤" title="未加標籤 (${untaggedCount})">
+            ${ICONS.inbox}
+            ${untaggedCount > 0 ? `<span class="rail-badge">${formatCompactCount(untaggedCount)}</span>` : ''}
+          </button>
+          <button type="button" class="rail-btn ${active === 'ai_pending' ? 'is-active' : ''}" id="rail-ai-pending" aria-label="AI 待審核" title="AI 待審核 (${aiPending})">
+            ${ICONS.ai}
+            ${aiPending > 0 ? `<span class="rail-badge is-blue">${formatCompactCount(aiPending)}</span>` : ''}
+          </button>
+        </div>
+
+        <div class="rail-sep" aria-hidden="true"></div>
+
+        <div class="rail-group">
+          <button type="button" class="rail-btn ${filterActive ? 'has-active-filter' : ''}" id="rail-search" aria-label="搜尋篩選" title="搜尋篩選">
+            ${ICONS.filter}
+            ${filterActive ? '<span class="rail-filter-dot" aria-hidden="true"></span>' : ''}
+          </button>
+          <button type="button" class="rail-btn" id="rail-studio" aria-label="標籤管理" title="標籤管理">
+            ${ICONS.tag}
+          </button>
+          <button type="button" class="rail-btn" id="rail-ai-chat" aria-label="AI 創作" title="AI 創作">
+            ${ICONS.flask}
+          </button>
+          <button type="button" class="rail-btn" id="rail-downloads" aria-label="下載紀錄" title="下載紀錄">
+            ${ICONS.download}
+            <span data-dl-badge-slot>${badgeHtml}</span>
+          </button>
+          <button type="button" class="rail-btn" id="rail-settings" aria-label="設定" title="設定">
+            ${ICONS.settings}
+          </button>
+        </div>
+
+        <div class="rail-bottom">
+          <button type="button" class="rail-btn is-primary-add" id="rail-add" aria-label="新增內容" title="新增內容">
+            ${ICONS.plus}
+          </button>
+          <button type="button" class="rail-btn" id="rail-lock" aria-label="上鎖" title="立即上鎖">
+            ${ICONS.lock}
+          </button>
+        </div>
+      </div>
+    `;
+
+    dom.sideRail.querySelector('#rail-logo')?.addEventListener('click', () => onOpenHome?.());
+    dom.sideRail.querySelector('#rail-home')?.addEventListener('click', () => onOpenHome?.());
+    dom.sideRail.querySelector('#rail-all')?.addEventListener('click', () => onOpenAllMedia?.());
+    dom.sideRail.querySelector('#rail-untagged')?.addEventListener('click', () => onOpenUntagged?.());
+    dom.sideRail.querySelector('#rail-ai-pending')?.addEventListener('click', () => onOpenAiPending?.());
+    dom.sideRail.querySelector('#rail-search')?.addEventListener('click', () => onOpenSearch?.());
+    dom.sideRail.querySelector('#rail-studio')?.addEventListener('click', () => onOpenStudio?.());
+    dom.sideRail.querySelector('#rail-ai-chat')?.addEventListener('click', () => onOpenAiChat?.());
+    dom.sideRail.querySelector('#rail-downloads')?.addEventListener('click', () => onOpenDownloads?.());
+    dom.sideRail.querySelector('#rail-settings')?.addEventListener('click', () => onOpenSettings?.());
+    dom.sideRail.querySelector('#rail-add')?.addEventListener('click', () => {
+      onOpenAdd?.({ initialTab: 'url', useDefaultTags: state.view === 'gallery' });
+    });
+    dom.sideRail.querySelector('#rail-lock')?.addEventListener('click', () => onLock?.());
+  }
+
+  function openMobileMoreSheet() {
+    const untaggedCount = getUntaggedFallback().count || 0;
+    const aiPending = state.aiPendingReviewCount || 0;
+    const dlActive = state.jobs.filter((j) => j.status === 'queued' || j.status === 'downloading').length;
+    const dlError = state.jobs.filter((j) => j.status === 'error').length;
+    const dlSub = dlActive > 0 ? `${dlActive} 進行中` : (dlError > 0 ? `${dlError} 失敗` : '');
+
+    openModal('mobile-more', `
+      <div class="sheet">
+        <div class="sheet-header">
+          <h2 class="sheet-title">更多功能</h2>
+          <button type="button" class="icon-btn" data-close-modal aria-label="關閉">${ICONS.close}</button>
+        </div>
+        <div class="sheet-body">
+          <div class="action-list">
+            <button type="button" class="action-item" id="mm-untagged">
+              <span class="ico-row">${icon('inbox', 'is-md')}<span>未加標籤</span></span>
+              <span class="mm-val">${untaggedCount}</span>
+            </button>
+            <button type="button" class="action-item" id="mm-ai-pending">
+              <span class="ico-row">${icon('ai', 'is-md')}<span>AI 待審核</span></span>
+              <span class="mm-val ${aiPending > 0 ? 'is-blue' : ''}">${aiPending}</span>
+            </button>
+            ${aiPending > 0 ? `
+              <button type="button" class="action-item" id="mm-ai-triage">
+                <span class="ico-row">${icon('bolt', 'is-md')}<span>極速整理 AI 待審核</span></span>
+                <span class="mm-val">${ICONS.chevronRight}</span>
+              </button>
+            ` : ''}
+            <button type="button" class="action-item" id="mm-studio">
+              <span class="ico-row">${icon('tag', 'is-md')}<span>標籤管理</span></span>
+              <span class="mm-val">${state.tags.length}</span>
+            </button>
+            <button type="button" class="action-item" id="mm-ai-chat">
+              <span class="ico-row">${icon('flask', 'is-md')}<span>AI 創作</span></span>
+              <span class="mm-val">${ICONS.chevronRight}</span>
+            </button>
+            <button type="button" class="action-item" id="mm-ai-center">
+              <span class="ico-row">${icon('sliders', 'is-md')}<span>AI 中心</span></span>
+              <span class="mm-val">${ICONS.chevronRight}</span>
+            </button>
+            <button type="button" class="action-item" id="mm-downloads">
+              <span class="ico-row">${icon('download', 'is-md')}<span>下載紀錄</span></span>
+              <span class="mm-val ${dlError > 0 ? 'is-err' : ''}">${escapeHtml(dlSub || String(state.jobs.length || ''))}</span>
+            </button>
+            <button type="button" class="action-item" id="mm-settings">
+              <span class="ico-row">${icon('settings', 'is-md')}<span>設定</span></span>
+              <span class="mm-val">${ICONS.chevronRight}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `);
+
+    dom.modalRoot.querySelector('#mm-untagged')?.addEventListener('click', () => { closeModal(); onOpenUntagged?.(); });
+    dom.modalRoot.querySelector('#mm-ai-pending')?.addEventListener('click', () => { closeModal(); onOpenAiPending?.(); });
+    dom.modalRoot.querySelector('#mm-ai-triage')?.addEventListener('click', () => { closeModal(); onOpenAiPendingTriage?.(); });
+    dom.modalRoot.querySelector('#mm-studio')?.addEventListener('click', () => { closeModal(); onOpenStudio?.(); });
+    dom.modalRoot.querySelector('#mm-ai-chat')?.addEventListener('click', () => { closeModal(); onOpenAiChat?.(); });
+    dom.modalRoot.querySelector('#mm-ai-center')?.addEventListener('click', () => { closeModal(); onOpenAiCenter?.(); });
+    dom.modalRoot.querySelector('#mm-downloads')?.addEventListener('click', () => { closeModal(); onOpenDownloads?.(); });
+    dom.modalRoot.querySelector('#mm-settings')?.addEventListener('click', () => { closeModal(); onOpenSettings?.(); });
+  }
+
   function renderTopbar(countOverride = null) {
     updateAppRootClasses();
+    renderSideRail();
     const isBlur = state.thumbPreviewMode !== 'clear';
     const blurBtnHtml = `
       <button type="button" class="topbar-icon-btn ${isBlur ? 'is-active' : ''}" id="tb-blur-toggle" aria-label="${isBlur ? '切換清晰縮圖' : '切換霧化預覽'}" title="${isBlur ? '霧化中（點擊切換清晰）' : '清晰（點擊切換霧化）'}">
         ${isBlur ? ICONS.eyeOff : ICONS.eye}
       </button>
     `;
+    const mobileLockBtnHtml = `
+      <button type="button" class="topbar-icon-btn mobile-only-btn" id="tb-lock-btn" aria-label="上鎖" title="上鎖">
+        ${ICONS.lock}
+      </button>
+    `;
 
     if (state.view === 'home') {
       const badgeHtml = getDownloadBadgeHtml();
+      const aiPending = state.aiPendingReviewCount || 0;
       dom.topbar.innerHTML = `
         <div class="topbar-left">
-          <div class="brand-mark">
+          <div class="brand-mark mobile-only-flex">
             <img class="brand-icon" src="/icons/icon-192.png" alt="">
             <span class="brand-text">Para</span>
           </div>
+          <h1 class="page-title desktop-only-inline">標籤牆</h1>
           ${state.hasLoadedHome ? `<span class="page-count">${state.totalCount}</span>` : ''}
         </div>
         <div class="topbar-right">
           ${blurBtnHtml}
-          <button type="button" class="topbar-icon-btn" id="tb-downloads-btn" aria-label="下載紀錄" title="下載">
+          ${aiPending > 0 ? `
+            <button type="button" class="topbar-icon-btn is-accent desktop-only-btn" id="tb-home-triage-btn" aria-label="極速整理 AI 待審核" title="極速整理 AI 待審核 (${aiPending})">
+              ${ICONS.bolt}
+            </button>
+          ` : ''}
+          <button type="button" class="topbar-icon-btn desktop-only-btn" id="tb-ai-center-btn" aria-label="AI 中心" title="AI 中心">
+            ${ICONS.ai}
+          </button>
+          <button type="button" class="topbar-icon-btn is-accent mobile-only-btn" id="tb-ai-chat-btn" aria-label="AI 創作" title="AI 創作">
+            ${ICONS.flask}
+          </button>
+          <button type="button" class="topbar-icon-btn mobile-only-btn" id="tb-downloads-btn" aria-label="下載紀錄" title="下載紀錄">
             ${ICONS.download}
             <span data-dl-badge-slot>${badgeHtml}</span>
           </button>
-          <button type="button" class="topbar-icon-btn" id="tb-ai-center-btn" aria-label="AI 中心" title="AI 中心">
-            ${ICONS.ai}
-          </button>
-          <button type="button" class="topbar-icon-btn" id="tb-add-btn" aria-label="新增" title="新增">
-            ${ICONS.plus}
-          </button>
+          ${mobileLockBtnHtml}
         </div>
       `;
       dom.topbar.querySelector('#tb-blur-toggle')?.addEventListener('click', togglePreviewBlurMode);
-      dom.topbar.querySelector('#tb-downloads-btn')?.addEventListener('click', () => onOpenDownloads?.());
+      dom.topbar.querySelector('#tb-home-triage-btn')?.addEventListener('click', () => onOpenAiPendingTriage?.());
       dom.topbar.querySelector('#tb-ai-center-btn')?.addEventListener('click', () => onOpenAiCenter?.());
-      dom.topbar.querySelector('#tb-add-btn')?.addEventListener('click', () => onOpenAdd?.({ initialTab: 'url' }));
+      dom.topbar.querySelector('#tb-ai-chat-btn')?.addEventListener('click', () => onOpenAiChat?.());
+      dom.topbar.querySelector('#tb-downloads-btn')?.addEventListener('click', () => onOpenDownloads?.());
+      dom.topbar.querySelector('#tb-lock-btn')?.addEventListener('click', () => onLock?.());
       syncTopbarAiBadge();
       syncWdAnalyzeIndicators();
       return;
@@ -178,77 +374,66 @@ export function createTopbarDock({
 
     const title = getGalleryTitle();
     const displayCount = countOverride !== null ? countOverride : state.items.length;
+    const isUntaggedView = Boolean(state.query.untagged);
+
     dom.topbar.innerHTML = `
       <div class="topbar-left">
+        <button type="button" class="topbar-icon-btn" id="tb-back" aria-label="返回標籤牆" title="返回標籤牆">
+          ${ICONS.back}
+        </button>
         <h1 class="page-title">${escapeHtml(title)}</h1>
         <span class="page-count">${displayCount}</span>
       </div>
       <div class="topbar-right">
         ${blurBtnHtml}
+        ${isUntaggedView ? `
+          <button type="button" class="topbar-icon-btn is-accent" id="tb-analyze-untagged-btn" aria-label="分析未加標籤圖片特徵" title="分析特徵（未加標籤）">
+            ${ICONS.sparkle}
+          </button>
+        ` : ''}
         ${state.items.length > 0 ? `
+          <button type="button" class="topbar-icon-btn ${state.selectMode ? 'is-active' : ''}" id="tb-select-btn" aria-label="${state.selectMode ? '結束多選' : '多選'}" title="${state.selectMode ? '結束多選' : '多選'}">
+            ${ICONS.checkSquare}
+          </button>
           <button type="button" class="topbar-icon-btn is-accent" id="tb-triage-btn" aria-label="極速整理" title="極速整理">
             ${ICONS.bolt}
           </button>
         ` : ''}
-        <button type="button" class="topbar-icon-btn" id="tb-ai-chat-btn" aria-label="AI 創作" title="AI 創作">
-          ${ICONS.flask}
-        </button>
+        ${mobileLockBtnHtml}
       </div>
     `;
+    dom.topbar.querySelector('#tb-back')?.addEventListener('click', () => onNavigateBack?.());
     dom.topbar.querySelector('#tb-blur-toggle')?.addEventListener('click', togglePreviewBlurMode);
+    dom.topbar.querySelector('#tb-analyze-untagged-btn')?.addEventListener('click', () => {
+      runWdAnalyzeAction({ only_untagged: true });
+    });
+    dom.topbar.querySelector('#tb-select-btn')?.addEventListener('click', () => {
+      if (state.selectMode) onExitSelectMode?.();
+      else onOpenSelectMode?.();
+    });
     dom.topbar.querySelector('#tb-triage-btn')?.addEventListener('click', () => onOpenTriage?.());
-    dom.topbar.querySelector('#tb-ai-chat-btn')?.addEventListener('click', () => onOpenAiChat?.());
+    dom.topbar.querySelector('#tb-lock-btn')?.addEventListener('click', () => onLock?.());
     syncTopbarAiBadge();
+    syncWdAnalyzeIndicators();
   }
 
   function renderBottomBar() {
-    const badgeHtml = getDownloadBadgeHtml();
+    updateAppRootClasses();
 
-    if (state.view === 'home') {
-      dom.bottomBar.innerHTML = `
-        <div class="bottom-bar-inner">
-          <div class="dock-row">
-            <button type="button" class="dock-btn" id="bb-search" aria-label="搜尋篩選" title="篩選">
-              <span class="dock-btn-icon">${ICONS.search}</span>
-            </button>
-            <button type="button" class="dock-btn" id="bb-tag-studio-btn" aria-label="標籤管理中心" title="標籤管理">
-              <span class="dock-btn-icon">${ICONS.tag}</span>
-            </button>
-            <button type="button" class="dock-btn is-accent" id="bb-ai-chat-btn" aria-label="AI 創作" title="AI 對話">
-              <span class="dock-btn-icon">${ICONS.flask}</span>
-            </button>
-            <button type="button" class="dock-btn" id="bb-settings" aria-label="設定" title="設定">
-              <span class="dock-btn-icon">${ICONS.settings}</span>
-            </button>
-            <button type="button" class="dock-btn" id="bb-lock" aria-label="上鎖" title="上鎖">
-              <span class="dock-btn-icon">${ICONS.lock}</span>
-            </button>
-          </div>
-        </div>
-      `;
-      dom.bottomBar.querySelector('#bb-search').addEventListener('click', () => onOpenSearch?.());
-      dom.bottomBar.querySelector('#bb-tag-studio-btn').addEventListener('click', () => onOpenStudio?.());
-      dom.bottomBar.querySelector('#bb-ai-chat-btn').addEventListener('click', () => onOpenAiChat?.());
-      dom.bottomBar.querySelector('#bb-settings').addEventListener('click', () => onOpenSettings?.());
-      dom.bottomBar.querySelector('#bb-lock').addEventListener('click', () => onLock?.());
-      syncTopbarAiBadge();
-      return;
-    }
-
-    // 瀑布流：批次多選工作台
-    if (state.selectMode) {
-      updateAppRootClasses();
+    // 批次多選工作台（雙端共用；電腦版以浮動工作列呈現）
+    if (state.view === 'gallery' && state.selectMode) {
       const selCount = state.selectedIds.size;
+      const aiSelectedCount = state.items.filter((it) => state.selectedIds.has(it.id) && it.has_ai_tags).length;
       const quickTags = state.tags.filter((t) => !t.is_format_tag).slice(0, 16);
       dom.bottomBar.innerHTML = `
         <div class="bottom-bar-inner">
           <div class="dock-batch-stack" role="toolbar" aria-label="批次操作">
             <div class="dock-batch-top">
-              <span class="batch-count" id="bb-batch-count">已選 ${selCount}</span>
+              <span class="batch-count" id="bb-batch-count">已選 ${selCount} 張</span>
               <div class="dock-batch-sel-btns">
                 <button type="button" class="btn btn-ghost btn-sm" id="bb-batch-all">${selCount === state.items.length && selCount > 0 ? '全不選' : '全選'}</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="bb-batch-range">選區間</button>
-                <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-cancel">完成</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-cancel">結束多選</button>
               </div>
             </div>
             <div class="dock-quick-tags" id="bb-quick-tags">
@@ -262,10 +447,10 @@ export function createTopbarDock({
               </button>
             </div>
             <div class="dock-batch-row">
-              <button type="button" class="btn btn-primary btn-sm" id="bb-batch-tags" ${selCount === 0 ? 'disabled' : ''}>${icon('tag')}<span>上標籤</span></button>
-              <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-confirm" ${selCount === 0 ? 'disabled' : ''}>${icon('check')}<span>審核</span></button>
-              <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-strip-ai" ${selCount === 0 ? 'disabled' : ''}>${icon('broom')}<span>剝AI</span></button>
-              <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-ai" ${selCount === 0 ? 'disabled' : ''}>${icon('bolt')}<span>分析</span></button>
+              <button type="button" class="btn btn-primary btn-sm" id="bb-batch-tags" ${selCount === 0 ? 'disabled' : ''}>${icon('tag')}<span class="btn-lbl">上標籤</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-confirm" ${selCount === 0 ? 'disabled' : ''}>${icon('check')}<span class="btn-lbl">${aiSelectedCount > 0 ? `AI 標籤正確 (${aiSelectedCount})` : 'AI 標籤正確'}</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-strip-ai" ${selCount === 0 || aiSelectedCount === 0 ? 'disabled' : ''}>${icon('broom')}<span class="btn-lbl">${aiSelectedCount > 0 ? `移除 AI 標籤 (${aiSelectedCount})` : '移除 AI 標籤'}</span></button>
+              <button type="button" class="btn btn-secondary btn-sm" id="bb-batch-ai" ${selCount === 0 ? 'disabled' : ''}>${icon('bolt')}<span class="btn-lbl">分析特徵</span></button>
               <span class="dock-batch-sep" aria-hidden="true"></span>
               <button type="button" class="viewer-del-mini" id="bb-batch-delete" title="刪除" aria-label="刪除" ${selCount === 0 ? 'disabled' : ''}>${ICONS.trash}</button>
             </div>
@@ -292,93 +477,51 @@ export function createTopbarDock({
       return;
     }
 
-    updateAppRootClasses();
-
-    const isUntaggedView = Boolean(state.query.untagged);
-    const wdTagCount = (state.query.wdTags || []).length;
-    const isAllMediaView = !isUntaggedView && state.query.tagIds.length === 0 && wdTagCount === 0;
-    const hasActiveFilter = (
-      (!isUntaggedView && state.query.tagIds.length >= 2)
-      || wdTagCount > 0
-      || state.sort !== 'newest'
-      || state.typeFilter !== 'all'
-      || (state.query.aiFilter && state.query.aiFilter !== 'all')
-    );
-
-    // 中央拇指純圖示：無標籤 = 分析；全部圖影 = 多選；單標籤／集合 = 新增
-    let centerBtnHtml = '';
-    let fourthBtnHtml = '';
-    if (isUntaggedView) {
-      centerBtnHtml = `
-        <button type="button" class="dock-btn is-accent" id="bb-analyze-untagged-btn" aria-label="分析無標籤圖片" title="分析無標籤">
-          <span class="dock-btn-icon">${ICONS.bolt}</span>
-        </button>
-      `;
-      fourthBtnHtml = `
-        <button type="button" class="dock-btn" id="bb-select-btn" aria-label="多選" title="多選">
-          <span class="dock-btn-icon">${ICONS.checkSquare}</span>
-        </button>
-      `;
-    } else if (isAllMediaView) {
-      centerBtnHtml = `
-        <button type="button" class="dock-btn is-accent" id="bb-dock-select" aria-label="多選" title="多選">
-          <span class="dock-btn-icon">${ICONS.checkSquare}</span>
-        </button>
-      `;
-      fourthBtnHtml = `
-        <button type="button" class="dock-btn" id="bb-add-here" aria-label="新增" title="新增">
-          <span class="dock-btn-icon">${ICONS.plus}</span>
-        </button>
-      `;
-    } else {
-      centerBtnHtml = `
-        <button type="button" class="dock-btn is-accent" id="bb-add-here" aria-label="新增" title="新增">
-          <span class="dock-btn-icon">${ICONS.plus}</span>
-        </button>
-      `;
-      fourthBtnHtml = `
-        <button type="button" class="dock-btn" id="bb-select-btn" aria-label="多選" title="多選">
-          <span class="dock-btn-icon">${ICONS.checkSquare}</span>
-        </button>
-      `;
-    }
+    // 手機版固定 5 顆純圖示底列（全頁面位置一致，電腦版由 CSS 隱藏）
+    const active = getActiveNavSection();
+    const filterActive = hasActiveFilterState();
+    const aiPending = state.aiPendingReviewCount || 0;
+    const dlError = state.jobs.some((j) => j.status === 'error');
+    const moreAttention = aiPending > 0 || dlError;
 
     dom.bottomBar.innerHTML = `
       <div class="bottom-bar-inner">
         <div class="dock-row">
-          <button type="button" class="dock-btn" id="bb-back" aria-label="返回" title="返回">
-            <span class="dock-btn-icon">${ICONS.back}</span>
+          <button type="button" class="dock-btn ${active === 'home' ? 'is-accent' : ''}" id="bb-home" aria-label="標籤牆" title="標籤牆">
+            <span class="dock-btn-icon">${ICONS.grid}</span>
           </button>
-          <button type="button" class="dock-btn ${hasActiveFilter ? 'has-active-filter' : ''}" id="bb-filter" aria-label="篩選" title="篩選">
+          <button type="button" class="dock-btn ${active === 'all' ? 'is-accent' : ''}" id="bb-all" aria-label="全部圖影" title="全部圖影">
+            <span class="dock-btn-icon">${ICONS.image}</span>
+          </button>
+          <button type="button" class="dock-btn is-accent" id="bb-add" aria-label="新增內容" title="新增內容">
+            <span class="dock-btn-icon">${ICONS.plus}</span>
+          </button>
+          <button type="button" class="dock-btn ${filterActive ? 'has-active-filter' : ''}" id="bb-filter" aria-label="搜尋篩選" title="篩選">
             <span class="dock-btn-icon">${ICONS.filter}</span>
-            ${hasActiveFilter ? '<span class="dock-filter-dot" aria-hidden="true"></span>' : ''}
+            ${filterActive ? '<span class="dock-filter-dot" aria-hidden="true"></span>' : ''}
           </button>
-          ${centerBtnHtml}
-          ${fourthBtnHtml}
-          <button type="button" class="dock-btn" id="bb-downloads" aria-label="下載" title="下載">
-            <span class="dock-btn-icon">${ICONS.download}</span>
-            <span data-dl-badge-slot>${badgeHtml}</span>
+          <button type="button" class="dock-btn" id="bb-more" aria-label="更多功能" title="更多">
+            <span class="dock-btn-icon">${ICONS.menu}</span>
+            ${moreAttention ? `<span class="dock-filter-dot${dlError ? ' is-error' : ''}" aria-hidden="true"></span>` : ''}
           </button>
         </div>
       </div>
     `;
 
-    dom.bottomBar.querySelector('#bb-back')?.addEventListener('click', () => onNavigateBack?.());
+    dom.bottomBar.querySelector('#bb-home')?.addEventListener('click', () => onOpenHome?.());
+    dom.bottomBar.querySelector('#bb-all')?.addEventListener('click', () => onOpenAllMedia?.());
+    dom.bottomBar.querySelector('#bb-add')?.addEventListener('click', () => {
+      onOpenAdd?.({ initialTab: 'url', useDefaultTags: state.view === 'gallery' });
+    });
     dom.bottomBar.querySelector('#bb-filter')?.addEventListener('click', () => onOpenSearch?.());
-    dom.bottomBar.querySelector('#bb-select-btn')?.addEventListener('click', () => onOpenSelectMode?.());
-    dom.bottomBar.querySelector('#bb-dock-select')?.addEventListener('click', () => onOpenSelectMode?.());
-    dom.bottomBar.querySelector('#bb-analyze-untagged-btn')?.addEventListener('click', () => {
-      runWdAnalyzeAction({ only_untagged: true });
-    });
-    dom.bottomBar.querySelector('#bb-add-here')?.addEventListener('click', () => {
-      onOpenAdd?.({ initialTab: 'url', useDefaultTags: true });
-    });
-    dom.bottomBar.querySelector('#bb-downloads')?.addEventListener('click', () => onOpenDownloads?.());
+    dom.bottomBar.querySelector('#bb-more')?.addEventListener('click', () => openMobileMoreSheet());
+    syncTopbarAiBadge();
     syncWdAnalyzeIndicators();
   }
 
   return {
     applyDotToButton,
+    renderSideRail,
     renderTopbar,
     renderBottomBar,
     syncTopbarAiBadge,

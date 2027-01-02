@@ -82,7 +82,7 @@ export function renderStudioDetail({
               </label>
               <label class="ts-switch">
                 <input type="checkbox" id="tsd-ai-skip-media" ${aiSkipVal ? 'checked' : ''}>
-                <span>免AI</span>
+                <span>不用 AI</span>
               </label>
             </div>
           ` : ''}
@@ -93,9 +93,9 @@ export function renderStudioDetail({
         <div class="ts-ai-cleanup-box">
           <div class="ts-ai-cleanup-title">${icon('ai', 'is-sm')}<span>AI 貼標 ${tag.ai_count} 筆</span></div>
           <div class="ts-ai-cleanup-actions">
-            <button type="button" class="btn btn-primary btn-sm" id="tsd-triage-ai">${icon('search')}<span>抓錯標</span></button>
-            <button type="button" class="btn btn-secondary btn-sm" id="tsd-confirm-ai">${icon('check')}<span>轉人工</span></button>
-            <button type="button" class="btn btn-danger-mini" id="tsd-clear-ai">${icon('broom')}<span>拔除</span></button>
+            <button type="button" class="btn btn-primary btn-sm" id="tsd-triage-ai">${icon('search')}<span>檢查 AI 標籤</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="tsd-confirm-ai">${icon('check')}<span>AI 標籤正確</span></button>
+            <button type="button" class="btn btn-danger-mini" id="tsd-clear-ai">${icon('broom')}<span>移除 AI 標籤</span></button>
           </div>
         </div>
       ` : ''}
@@ -114,7 +114,7 @@ export function renderStudioDetail({
 
         <div id="ts-tab-wd" class="${detailTab === 'wd' ? '' : 'hidden'}">
           ${aiSkipVal
-            ? `<div class="ts-skip-notice">已設免AI</div>`
+            ? `<div class="ts-skip-notice">已設不用 AI</div>`
             : `<div id="ts-wd-panel-host" class="ts-wd-panel-host"></div>`}
         </div>
 
@@ -243,7 +243,7 @@ export function renderStudioDetail({
       const s = getStudioSession(tag.id);
       if (s?.draft) s.draft.ai_skip_media = checked;
       events.emit('tags:changed', { silent: true });
-      toast(checked ? '已設免AI' : '已恢復AI參與');
+      toast(checked ? '已設不用 AI' : '已恢復 AI 參與');
       onRefreshList?.();
       onRefreshDetail?.();
     } catch (err) {
@@ -279,17 +279,17 @@ export function renderStudioDetail({
 
   host.querySelector('#tsd-clear-ai')?.addEventListener('click', async () => {
     const ok = await confirmDanger({
-      title: `拔除「${tag.name}」的 AI 貼標？`,
+      title: `移除「${tag.name}」的 AI 標籤？`,
       message: `將移除 ${tag.ai_count} 筆 AI 關聯，保留人工標記。`,
-      confirmText: '拔除',
+      confirmText: '移除 AI 標籤',
     });
     if (!ok) return;
     try {
       const res = await api.clearTagAiLinks(tag.id);
-      toast(`已拔除 ${res.removed_count} 筆`);
+      toast(`已移除 ${res.removed_count} 筆 AI 標籤`);
       await onReloadShell?.();
     } catch (err) {
-      toast(err.detail || '拔除失敗', true);
+      toast(err.detail || '移除失敗', true);
     }
   });
 

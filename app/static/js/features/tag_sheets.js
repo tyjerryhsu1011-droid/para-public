@@ -3,7 +3,7 @@
 import { api, escapeHtml } from '../api.js';
 import { dom } from '../core/dom.js';
 import { closeModal, closeSubmodal, openModal, openSubmodal } from '../core/modal_manager.js';
-import { events, getSingleContextTag, getUntaggedFallback, state } from '../core/store.js';
+import { events, getSingleContextTag, getTagDetailsWithNames, getUntaggedFallback, state } from '../core/store.js';
 import { performUndo, pushUndo } from '../core/undo_stack.js';
 import { icon, ICONS } from '../ui/icons.js';
 import { mountTagChipPicker } from '../ui/tag_chip_picker.js';
@@ -19,23 +19,23 @@ import {
 } from './wd_stats/wd_i18n.js';
 
 const SORT_OPTIONS = [
+  { value: 'newest', label: '最新加入' },
   { value: 'hot', label: '熱度' },
-  { value: 'newest', label: '最新' },
   { value: 'random', label: '隨機' },
-  { value: 'ai_low_conf', label: '低信心' },
+  { value: 'ai_low_conf', label: '低信心優先' },
 ];
 
 const TYPE_OPTIONS = [
-  { value: 'all', label: '全' },
-  { value: 'static', label: '靜圖' },
+  { value: 'all', label: '全部' },
+  { value: 'static', label: '圖片' },
   { value: 'gif', label: 'GIF' },
-  { value: 'video', label: '片' },
+  { value: 'video', label: '影片' },
 ];
 
 const STATUS_OPTIONS = [
   { value: 'all', label: '全部' },
-  { value: 'ai_pending', label: 'AI 待審' },
-  { value: 'unreviewed', label: '未審' },
+  { value: 'ai_pending', label: 'AI 待審核' },
+  { value: 'unreviewed', label: '未審核' },
 ];
 
 export function openTagSearchSheet({ onNavigateGallery, onOpenTagStudio, onSavedCollection } = {}) {
@@ -49,7 +49,7 @@ export function openTagSearchSheet({ onNavigateGallery, onOpenTagStudio, onSaved
   let wdLibError = '';
   let dictReady = isWdDictLoaded();
   let matchMode = isGallery ? state.query.match : 'all';
-  let sortMode = isGallery && SORT_OPTIONS.some((o) => o.value === state.sort) ? state.sort : 'hot';
+  let sortMode = isGallery && SORT_OPTIONS.some((o) => o.value === state.sort) ? state.sort : 'newest';
   let typeFilter = isGallery && TYPE_OPTIONS.some((o) => o.value === state.typeFilter) ? state.typeFilter : 'all';
   const rawAiFilter = isGallery ? (state.query.aiFilter || 'all') : 'all';
   let aiFilter = rawAiFilter === 'ai_pending_in_tag' ? 'ai_pending' : (STATUS_OPTIONS.some((o) => o.value === rawAiFilter) ? rawAiFilter : 'all');
@@ -60,19 +60,19 @@ export function openTagSearchSheet({ onNavigateGallery, onOpenTagStudio, onSaved
       <div class="sheet-header">
         <h2 class="sheet-title">${isGallery ? '篩選' : '搜尋篩選'}</h2>
         <div class="ts-sheet-head-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="ts-open-studio">管理標籤</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="ts-open-studio">標籤管理</button>
           <button type="button" class="icon-btn" data-close-modal aria-label="關閉">${ICONS.close}</button>
         </div>
       </div>
       <div class="sheet-body">
         <div class="quick-scope-row">
           <button type="button" class="quick-scope-btn" id="ts-go-untagged">
-            <span>無標籤</span>
+            <span>未加標籤</span>
             <span class="quick-scope-count">${untaggedCount}</span>
           </button>
           ${state.aiPendingReviewCount > 0 ? `
-            <button type="button" class="quick-scope-btn is-ai-scope" id="ts-go-ai-pending">
-              <span class="ico-row">${icon('ai', 'is-sm')}<span>AI 待審</span></span>
+            <button type="button" class="quick-scope-btn" id="ts-go-ai-pending">
+              <span class="ico-row">${icon('ai', 'is-sm')}<span>AI 待審核</span></span>
               <span class="quick-scope-count">${state.aiPendingReviewCount}</span>
             </button>
           ` : ''}
@@ -194,7 +194,7 @@ export function openTagSearchSheet({ onNavigateGallery, onOpenTagStudio, onSaved
     if (saveColBtn) saveColBtn.disabled = nPara === 0;
     if (tabParaBtn) tabParaBtn.textContent = nPara > 0 ? `Para 標籤 (${nPara})` : 'Para 標籤';
     if (tabWdBtn) tabWdBtn.innerHTML = `${icon('bolt', 'is-xs')}<span>${nWd > 0 ? `WD 標籤 (${nWd})` : 'WD 標籤'}</span>`;
-    const hasCustomFilter = totalSel > 0 || typeFilter !== 'all' || aiFilter !== 'all' || sortMode !== 'hot';
+    const hasCustomFilter = totalSel > 0 || typeFilter !== 'all' || aiFilter !== 'all' || sortMode !== 'newest';
     clearBtn.disabled = !hasCustomFilter;
     applyBtn.textContent = totalSel === 0 ? '套用' : `套用 (${totalSel})`;
     renderWdSelectedBar();
@@ -244,7 +244,7 @@ export function openTagSearchSheet({ onNavigateGallery, onOpenTagStudio, onSaved
         return;
       }
       if (libTags.length === 0) {
-        wdChipsHost.innerHTML = '<div class="form-hint ts-wd-hint">尚未萃取 WD 標籤，可先到 AI 中心掃描，或直接輸入中／英文詞條搜尋。</div>';
+        wdChipsHost.innerHTML = '<div class="form-hint ts-wd-hint">尚未分析特徵，可先到 AI 中心掃描，或直接輸入中／英文詞條搜尋。</div>';
         return;
       }
       const visible = libTags.filter((x) => !x.ignored);
@@ -423,7 +423,7 @@ export function openTagSearchSheet({ onNavigateGallery, onOpenTagStudio, onSaved
     if (wdInput) wdInput.value = '';
     wdClearBtn?.classList.add('hidden');
     matchMode = 'all';
-    sortMode = 'hot';
+    sortMode = 'newest';
     typeFilter = 'all';
     aiFilter = 'all';
     syncSegActive('data-ts-match', matchMode);
@@ -466,6 +466,8 @@ export function openItemTagsSheet(item, { onUpdated, quickTriage = false, onConf
   };
   const initNote = String(item.user_note || '');
 
+  const aiDetails = getTagDetailsWithNames(item).filter((d) => d.source === 'ai');
+
   openSubmodal(`
     <div class="sheet is-translucent-tags">
       <div class="sheet-header">
@@ -473,12 +475,27 @@ export function openItemTagsSheet(item, { onUpdated, quickTriage = false, onConf
         <button type="button" class="icon-btn" data-close-submodal aria-label="關閉">${ICONS.close}</button>
       </div>
       <div class="sheet-body">
-        ${item.has_ai_tags ? `
-          <div class="ts-ai-cleanup-box" style="margin-bottom:12px">
-            <div class="ts-ai-cleanup-title">${icon('ai', 'is-md')}<span>AI 標籤 (${item.ai_tag_count || 1})</span></div>
-            <div class="ts-ai-cleanup-actions">
-              <button type="button" class="btn btn-secondary btn-sm" id="it-confirm-ai">${icon('check')}<span>確認</span></button>
-              <button type="button" class="btn btn-danger-mini" id="it-strip-ai">${icon('broom')}<span>拔除</span></button>
+        ${aiDetails.length > 0 ? `
+          <div class="ts-ai-cleanup-box" id="it-ai-box" style="margin-bottom:12px">
+            <div class="ts-ai-cleanup-head">
+              <div class="ts-ai-cleanup-title">${icon('ai', 'is-md')}<span>AI 標籤 (${aiDetails.length})</span></div>
+              <div class="ts-ai-cleanup-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="it-confirm-ai">${icon('check')}<span>全部正確</span></button>
+                <button type="button" class="btn btn-danger-mini" id="it-strip-ai">${icon('broom')}<span>全部移除</span></button>
+              </div>
+            </div>
+            <div class="vd-ai-list" id="it-ai-list">
+              ${aiDetails.map((d) => {
+                const pct = d.confidence ? `${Math.round(d.confidence * 100)}%` : '';
+                return `
+                  <div class="vd-ai-row" data-ai-tid="${escapeHtml(d.tag_id)}">
+                    <span class="vd-ai-name">${escapeHtml(d.name)}</span>
+                    ${pct ? `<span class="vd-ai-conf">${pct}</span>` : ''}
+                    <button type="button" class="vd-ai-act is-ok" data-it-confirm-one="${escapeHtml(d.tag_id)}" aria-label="確認 ${escapeHtml(d.name)}" title="標記為正確">${ICONS.check}</button>
+                    <button type="button" class="vd-ai-act is-del" data-it-reject-one="${escapeHtml(d.tag_id)}" aria-label="移除 ${escapeHtml(d.name)}" title="移除並否決">${ICONS.close}</button>
+                  </div>
+                `;
+              }).join('')}
             </div>
           </div>
         ` : ''}
@@ -502,9 +519,9 @@ export function openItemTagsSheet(item, { onUpdated, quickTriage = false, onConf
 
   const hintEl = dom.submodalRoot.querySelector('#it-hint');
   const updateHint = () => {
-    hintEl.textContent = selectedIds.size === 0 ? '無標籤' : `已選 ${selectedIds.size}`;
+    hintEl.textContent = selectedIds.size === 0 ? '未加標籤' : `已選 ${selectedIds.size}`;
   };
-  mountTagChipPicker({
+  const picker = mountTagChipPicker({
     container: dom.submodalRoot.querySelector('#it-picker-host'),
     selectedIds,
     onChange: updateHint,
@@ -528,16 +545,57 @@ export function openItemTagsSheet(item, { onUpdated, quickTriage = false, onConf
     });
     onUpdated?.(item.id, res);
     events.emit('tags:changed', { silent: true });
-    toast(msg, { undoLabel: '撤銷', onUndo: () => performUndo() });
+    toast(msg, { undoLabel: '復原', onUndo: () => performUndo() });
   };
+
+  dom.submodalRoot.querySelectorAll('[data-it-confirm-one]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const tid = btn.dataset.itConfirmOne;
+      if (!tid) return;
+      btn.disabled = true;
+      try {
+        const res = await api.patchMediaTags(item.id, { confirm_ai_tag_ids: [tid] });
+        btn.closest('.vd-ai-row')?.remove();
+        if (dom.submodalRoot.querySelectorAll('#it-ai-list .vd-ai-row').length === 0) {
+          dom.submodalRoot.querySelector('#it-ai-box')?.remove();
+        }
+        applyAndPushUndo(res, '已確認此 AI 標籤');
+      } catch (err) {
+        toast(err.detail || '操作失敗', true);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  dom.submodalRoot.querySelectorAll('[data-it-reject-one]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const tid = btn.dataset.itRejectOne;
+      if (!tid) return;
+      btn.disabled = true;
+      try {
+        const res = await api.patchMediaTags(item.id, { remove_tag_ids: [tid] });
+        selectedIds.delete(tid);
+        picker.render();
+        updateHint();
+        btn.closest('.vd-ai-row')?.remove();
+        if (dom.submodalRoot.querySelectorAll('#it-ai-list .vd-ai-row').length === 0) {
+          dom.submodalRoot.querySelector('#it-ai-box')?.remove();
+        }
+        applyAndPushUndo(res, '已移除此 AI 標籤');
+      } catch (err) {
+        toast(err.detail || '移除失敗', true);
+        btn.disabled = false;
+      }
+    });
+  });
 
   dom.submodalRoot.querySelector('#it-strip-ai')?.addEventListener('click', async () => {
     try {
       const res = await api.patchMediaTags(item.id, { strip_all_ai: true });
       closeSubmodal();
-      applyAndPushUndo(res, '已拔除 AI 標籤');
+      applyAndPushUndo(res, '已移除 AI 標籤');
     } catch (err) {
-      toast(err.detail || '拔除失敗', true);
+      toast(err.detail || '移除 AI 標籤失敗', true);
     }
   });
 
@@ -545,7 +603,7 @@ export function openItemTagsSheet(item, { onUpdated, quickTriage = false, onConf
     try {
       const res = await api.patchMediaTags(item.id, { confirm_all_ai: true, mark_reviewed: true });
       closeSubmodal();
-      applyAndPushUndo(res, '已確認標籤');
+      applyAndPushUndo(res, 'AI 標籤已確認正確');
     } catch (err) {
       toast(err.detail || '操作失敗', true);
     }
@@ -662,11 +720,11 @@ export function openBatchTagsSheet(mediaIds, { onDone } = {}) {
     try {
       const res = await api.batchUpdateMediaTags({ media_ids: mediaIds, remove_tag_ids: [ctxTag.id] });
       closeModal();
-      toast(`已從 ${mediaIds.length} 項移除「${ctxTag.name}」${formatLogicNotice(res)}`, {
-        undoLabel: '撤銷',
+      onDone?.({ addTagIds: [], removeTagIds: [ctxTag.id], mediaIds, res });
+      toast(`已從 ${mediaIds.length} 張移除「${ctxTag.name}」${formatLogicNotice(res)}`, {
+        undoLabel: '復原',
         onUndo: () => performUndo(),
       });
-      onDone?.({ addTagIds: [], removeTagIds: [ctxTag.id], mediaIds, res });
     } catch (err) {
       toast(err.detail || '移除失敗', true);
     }
@@ -682,11 +740,11 @@ export function openBatchTagsSheet(mediaIds, { onDone } = {}) {
         remove_tag_ids: [...removeIds],
       });
       closeModal();
-      toast(`已更新 ${mediaIds.length} 項標籤（+${addIds.size} / −${removeIds.size}）${formatLogicNotice(res)}`, {
-        undoLabel: '撤銷',
+      onDone?.({ addTagIds: [...addIds], removeTagIds: [...removeIds], mediaIds, res });
+      toast(`已更新 ${mediaIds.length} 張標籤（+${addIds.size} / −${removeIds.size}）${formatLogicNotice(res)}`, {
+        undoLabel: '復原',
         onUndo: () => performUndo(),
       });
-      onDone?.({ addTagIds: [...addIds], removeTagIds: [...removeIds], mediaIds, res });
     } catch (err) {
       toast(err.detail || '批次更新失敗', true);
       updateSummary();

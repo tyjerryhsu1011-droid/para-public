@@ -105,7 +105,7 @@ function openStudioEntry({ initialTagId = null, initialFilter = 'all', initialTa
       tagIds: [t.id],
       aiFilter: 'ai_pending_in_tag',
       sort: 'ai_low_conf',
-      label: `抓錯標：${t.name}`,
+      label: `檢查 AI 標籤：${t.name}`,
     }),
     getExternalBusyTask: () => aiChat.getStreamingSessionInfo(),
   });
@@ -256,6 +256,17 @@ async function startTriageForQuery({ untagged = false, tagIds = [], aiFilter = '
 }
 
 const topbarDock = createTopbarDock({
+  onOpenHome: () => {
+    if (state.view === 'home') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    navigateBackToHome();
+  },
+  onOpenAllMedia: () => galleryView.openGallery({ untagged: false, tagIds: [], aiFilter: 'all', sort: 'newest' }),
+  onOpenUntagged: () => galleryView.openGallery({ untagged: true, tagIds: [], aiFilter: 'all', sort: 'newest' }),
+  onOpenAiPending: () => galleryView.openGallery({ untagged: false, tagIds: [], aiFilter: 'ai_pending', sort: 'ai_low_conf' }),
+  onOpenAiPendingTriage: () => startTriageForQuery({ untagged: false, tagIds: [], aiFilter: 'ai_pending', sort: 'ai_low_conf', label: 'AI 待審核整理' }),
   onOpenStudio: () => openStudioEntry(),
   onOpenAiCenter: () => openAiCenterEntry(),
   onOpenAdd: (opts = {}) => openAddSheet({
@@ -365,6 +376,7 @@ const triage = createTriageController({
 const viewer = createViewer({
   rootEl: dom.viewerRoot,
   getTagDetails: (item) => getTagDetailsWithNames(item),
+  getAllTags: () => state.tags,
   getAiButtonBadges: (item) => ({
     chat: aiChat.getSessionBadgeState(item),
   }),
@@ -373,6 +385,25 @@ const viewer = createViewer({
     navHistory.scheduleHistorySync();
   },
   onOpenSource: (item) => openMediaSourceSubmodal(item),
+  onTagsMutated: (mediaId, res) => {
+    const target = state.items.find((x) => x.id === mediaId);
+    if (target && res) {
+      target.tag_ids = [...(res.tag_ids || [])];
+      target.tag_details = [...(res.tag_details || [])];
+      target.has_ai_tags = target.tag_details.some((d) => d.source === 'ai');
+      target.ai_tag_count = target.tag_details.filter((d) => d.source === 'ai').length;
+      if (res.reviewed_at !== undefined) target.reviewed_at = res.reviewed_at;
+    }
+    if (state.query.untagged && res?.tag_ids?.length > 0) {
+      viewer.removeItemAndAdvance(mediaId);
+      galleryView.removeTilesInPlace([mediaId]);
+    }
+    events.emit('tags:changed', { silent: true });
+  },
+  onNoteMutated: (mediaId, note) => {
+    const target = state.items.find((x) => x.id === mediaId);
+    if (target) target.user_note = note;
+  },
   onEditTags: (item) => {
     openItemTagsSheet(item, {
       onUpdated: (mediaId, res) => {
@@ -496,6 +527,7 @@ const galleryView = createGalleryView({
   openAddSheet,
   openTagSearchSheet: openSearchEntry,
   openBatchTagsSheet,
+  onNavigateHome: navigateBackToHome,
   scheduleHistorySync: () => navHistory.scheduleHistorySync(),
 });
 
